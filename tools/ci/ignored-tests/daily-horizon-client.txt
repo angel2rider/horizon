@@ -12,6 +12,12 @@ horizon-client game::commands::profiles::save_all_command_tests::a_failed_save_f
 horizon-client game::commands::profiles::save_all_command_tests::a_guests_save_all_reaches_the_other_operators lib daily resources
 horizon-client game::commands::profiles::save_all_command_tests::a_save_all_keeps_the_feedback_rule_of_its_command lib daily resources
 horizon-client game::commands::profiles::save_all_command_tests::every_source_of_a_guests_save_all_keeps_its_feedback lib daily resources
+horizon-client game::client_ambient::sprint_dust_tests::a_flying_player_leaves_no_sprint_dust lib daily game-boot
+horizon-client game::client_ambient::sprint_dust_tests::every_sprinting_client_entity_leaves_a_crumb lib daily game-boot
+horizon-client game::commands::modprofile::tests::modprofile_state_and_report_side_effects lib daily child-process
+horizon-client game::commands::ride_tests::a_brain_boarding_mob_drops_its_lead lib daily game-boot
+horizon-client game::commands::ride_tests::a_mounting_mob_drops_its_lead lib daily game-boot
+horizon-client game::commands::ride_tests::a_selector_matching_two_entities_mounts_nothing lib daily game-boot
 horizon-client game::commands::selector_bounds_tests::actual_selector_uses_body_overlap_but_distance_stays_at_the_origin lib daily game-boot
 horizon-client game::commands::tp_motion::tp_motion_tests::a_teleport_wakes_a_sleeping_player_before_it_moves_them lib daily game-boot
 horizon-client game::commands::tp_motion::tp_motion_tests::a_waking_teleport_tells_the_mods_where_it_put_the_player lib daily game-boot
