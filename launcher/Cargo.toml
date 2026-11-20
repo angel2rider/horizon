@@ -7,6 +7,9 @@ description = "Downloads, prepares and starts Horizon builds"
 
 [workspace]
 
+[features]
+img-probe = ["gpui/test-support", "gpui_platform/test-support"]
+
 [dependencies]
 horizon-addresses = { path = "../crates/horizon-addresses" }
 # Reads the object members out of the mods' rlibs for the API route's C link (`native_mods/api_route.rs`).
@@ -136,10 +139,15 @@ syn = "2"
 # NoopTextSystem shapes deterministically (glass_server_dialog.rs's foot tests).
 gpui = { package = "gpui-fast", version = "0.1.13", features = ["test-support"] }
 
+# gpui-fast 0.1.15 with one patch (third_party/gpui-fast, THIRD_PARTY_NOTICES.md): on Direct3D 11
+# a rounded overflow clip drops the content inside it, so the launcher's icons and avatars vanish.
+# The rectangular overflow mask still applies; only the corners are square.
+# `GPUI_ROUNDED_CLIPS=1` opts back in. Drop the patch once the crate is fixed upstream.
 # Same vendored mimalloc as the game workspace (see the root Cargo.toml): the registry
 # 0.1.49 build counts bits without POPCNT under MSVC, and `horizon-threads`' heap-owner
 # report uses the vendored `mi_thread_id` export.
 [patch.crates-io]
+gpui-fast = { path = "../third_party/gpui-fast" }
 libmimalloc-sys = { path = "../third_party/libmimalloc-sys" }
 
 [profile.release]
