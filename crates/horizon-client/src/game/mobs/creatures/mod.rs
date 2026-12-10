@@ -5696,7 +5696,24 @@ impl Game<'_> {
         let atp = [at.x, at.y, at.z];
         // Projectile.onHit: the landing is heard.
         self.projectile_landed_event(p.id, p.owner, atp);
-        let source_kind = self.projectile_damage_kind(p);
+        // Ghast.hurtServer reflects only a LargeFireball direct hit; a small
+        // fireball's damage is ordinary fire, which the ghast's fire
+        // immunity refuses. Keep every other target on the fireball kind.
+        let small_fireball_on_ghast = matches!(p.kind, ProjectileKind::SmallFireball)
+            && match &hit {
+                Hit::Entity {
+                    who: Who::Mob(id), ..
+                } => self
+                    .mobs
+                    .iter()
+                    .any(|m| m.id == *id && &*m.kind.id == "minecraft:ghast"),
+                _ => false,
+            };
+        let source_kind = if small_fireball_on_ghast {
+            horizon_client::mobs::DamageKind::OnFire
+        } else {
+            self.projectile_damage_kind(p)
+        };
         let attacker_species = match p.owner {
             Some(Who::Mob(id)) => self.mobs.iter().find(|m| m.id == id).map(|m| m.species()),
             _ => None,
