@@ -1056,6 +1056,11 @@ fn piglin_hurt(
         broadcast_retreat(m, w, by, at, events);
         m.ai.last_hurt_by = None;
     } else if piglin_retaliates(m, w, by, at) {
+        // `PiglinAi.setAngerTarget`: a hoglin anger target also starts the
+        // hunt wait, so the victim does not hunt again at once.
+        if species == Some(Species::Hoglin) && m.species() == Species::Piglin && can_hunt(m) {
+            m.extra.ints[0] = hunt_wait(lr);
+        }
         if by == Who::Player && w.universal_anger {
             broadcast_universal_anger(m, w, events);
         } else {
