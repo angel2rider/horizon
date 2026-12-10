@@ -39,31 +39,71 @@ pub struct Banners {
     pattern_tags: HashMap<String, Vec<Arc<str>>>,
 }
 
-fn read_tag(root: &Path, name: &str, depth: u32) -> Vec<Arc<str>> {
+/// TagLoader: entries dedupe in order; a missing required entry (or a
+/// missing nested tag) drops the whole tag, a missing optional one is
+/// skipped. The inner read's None is a tag that failed to build.
+fn read_tag(
+    root: &Path,
+    name: &str,
+    depth: u32,
+    known: &HashMap<Arc<str>, usize>,
+) -> Vec<Arc<str>> {
+    read_tag_inner(root, name, depth, known).unwrap_or_default()
+}
+
+fn read_tag_inner(
+    root: &Path,
+    name: &str,
+    depth: u32,
+    known: &HashMap<Arc<str>, usize>,
+) -> Option<Vec<Arc<str>>> {
     if depth > 8 {
-        return Vec::new();
+        return None;
     }
     let path = root.join(format!(
         "data/minecraft/tags/banner_pattern/{}.json",
         name.trim_start_matches("minecraft:")
     ));
-    let Some(v) = fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for value in v["values"].as_array().into_iter().flatten() {
-        let Some(s) = value.as_str().or_else(|| value["id"].as_str()) else {
-            continue;
+    let v: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    let values = v["values"].as_array()?;
+    let mut out: Vec<Arc<str>> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for value in values {
+        let (s, required) = match value.as_str() {
+            Some(s) => (s, true),
+            None => {
+                let id = value["id"].as_str()?;
+                (id, value["required"].as_bool().unwrap_or(true))
+            }
         };
         match s.strip_prefix('#') {
-            Some(tag) => out.extend(read_tag(root, tag, depth + 1)),
-            None => out.push(Arc::from(s)),
+            Some(tag) => match read_tag_inner(root, tag, depth + 1, known) {
+                Some(members) => {
+                    for member in members {
+                        if seen.insert(member.clone()) {
+                            out.push(member);
+                        }
+                    }
+                }
+                None => {
+                    if required {
+                        return None;
+                    }
+                }
+            },
+            None => {
+                let id: Arc<str> = Arc::from(s);
+                if known.contains_key(&id) {
+                    if seen.insert(id.clone()) {
+                        out.push(id);
+                    }
+                } else if required {
+                    return None;
+                }
+            }
         }
     }
-    out
+    Some(out)
 }
 
 impl Banners {
@@ -103,7 +143,7 @@ impl Banners {
                 translation_key: v["translation_key"].as_str().unwrap_or_default().to_owned(),
             });
         }
-        banners.no_item_required = read_tag(root, "no_item_required", 0);
+        banners.no_item_required = read_tag(root, "no_item_required", 0, &banners.by_id);
         // Every tag, `pattern_item/globe` included, for a component naming one.
         let tags = root.join("data/minecraft/tags/banner_pattern");
         let mut dirs = vec![tags.clone()];
@@ -122,7 +162,7 @@ impl Banners {
                         .ok()
                         .and_then(|p| p.with_extension("").to_str().map(|s| s.replace('\\', "/")))
                 {
-                    let members = read_tag(root, &name, 0);
+                    let members = read_tag(root, &name, 0, &banners.by_id);
                     banners
                         .pattern_tags
                         .insert(format!("minecraft:{name}"), members);
@@ -136,7 +176,7 @@ impl Banners {
             }
             match &c["minecraft:provides_banner_patterns"] {
                 Value::String(tag) if tag.starts_with('#') => {
-                    banners.provided.insert(id, read_tag(root, &tag[1..], 0));
+                    banners.provided.insert(id, read_tag(root, &tag[1..], 0, &banners.by_id));
                 }
                 Value::String(single) => {
                     banners
