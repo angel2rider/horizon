@@ -57,6 +57,7 @@ impl Game<'_> {
                 | ProjectileKind::WitherSkull { .. }
                 | ProjectileKind::WindCharge
                 | ProjectileKind::BreezeWindCharge
+                | ProjectileKind::ShulkerBullet { .. }
         ) {
             return;
         }
