@@ -176,7 +176,9 @@ impl Banners {
             }
             match &c["minecraft:provides_banner_patterns"] {
                 Value::String(tag) if tag.starts_with('#') => {
-                    banners.provided.insert(id, read_tag(root, &tag[1..], 0, &banners.by_id));
+                    banners
+                        .provided
+                        .insert(id, read_tag(root, &tag[1..], 0, &banners.by_id));
                 }
                 Value::String(single) => {
                     banners
