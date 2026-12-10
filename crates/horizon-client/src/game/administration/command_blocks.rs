@@ -608,6 +608,16 @@ impl Game<'_> {
             // so LAN guests see the new output live.
             self.mark_block_entity_updated(pos);
         }
+        // Keep an open edit screen for this block showing the new output.
+        if self
+            .command_block_screen
+            .as_ref()
+            .is_some_and(|s| s.pos == pos)
+            && let Some(block) = self.command_block(pos).cloned()
+            && let Some(screen) = self.command_block_screen.as_mut()
+        {
+            screen.show_previous(&block);
+        }
     }
     /// `CommandSourceStack.sendSuccess` from a command block: its output when
     /// `send_command_feedback`, and `broadcastToAdmins` when `broadcast` and
