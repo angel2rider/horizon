@@ -3013,7 +3013,7 @@ impl Game<'_> {
                     // player target is the one the alerting mob saw when it sent this, not
                     // the receiver's nearest, nor whom an earlier alert in the batch rebound
                     // the alerting mob to.
-                    self.set_event_ai_target(mob, Some(target), player);
+                    let accepted = self.set_event_ai_target(mob, Some(target), player);
                     // `PiglinAi.setAngerTarget` (broadcast recipients): a
                     // hoglin anger target also starts the recipient's hunt
                     // wait.
@@ -3028,7 +3028,7 @@ impl Game<'_> {
                             .mobs
                             .iter()
                             .any(|m| m.id == id && m.species() == Species::Hoglin));
-                        if recipient_ok && target_hoglin {
+                        if accepted && recipient_ok && target_hoglin {
                             Some(
                                 horizon_core::random::RandomSource::next_int_between_inclusive(
                                     &mut self.world.random,
