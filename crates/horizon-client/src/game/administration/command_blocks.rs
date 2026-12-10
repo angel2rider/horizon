@@ -604,6 +604,9 @@ impl Game<'_> {
         {
             let time = chrono::Local::now().format("[%H:%M:%S] ").to_string();
             c.last_output = Some(Text::literal(time).append(message));
+            // BaseCommandBlock.sendSystemMessage: onUpdated after stamping,
+            // so LAN guests see the new output live.
+            self.mark_block_entity_updated(pos);
         }
     }
     /// `CommandSourceStack.sendSuccess` from a command block: its output when
