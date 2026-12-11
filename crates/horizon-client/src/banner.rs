@@ -92,7 +92,13 @@ fn read_tag_inner(
                 }
             },
             None => {
-                let id: Arc<str> = Arc::from(s);
+                // A bare id resolves in the minecraft namespace, like
+                // ResourceLocation parsing of vanilla tag entries.
+                let normalized: Cow<'_, str> = match s.split_once(':') {
+                    Some(_) => Cow::Borrowed(s),
+                    None => Cow::Owned(format!("minecraft:{s}")),
+                };
+                let id: Arc<str> = Arc::from(normalized.as_ref());
                 if known.contains_key(&id) {
                     if seen.insert(id.clone()) {
                         out.push(id);
