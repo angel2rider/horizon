@@ -581,14 +581,20 @@ mod tests {
         let dir = root.join("data/minecraft/tags/banner_pattern");
         fs::create_dir_all(&dir).unwrap();
         let write = |name: &str, values: &str| {
-            fs::write(dir.join(format!("{name}.json")), format!("{{\"values\":{values}}}"))
-                .unwrap();
+            fs::write(
+                dir.join(format!("{name}.json")),
+                format!("{{\"values\":{values}}}"),
+            )
+            .unwrap();
         };
         write(
             "mixed",
             r#"["flower",{"id":"minecraft:flower"},{"id":"minecraft:missing","required":false},"minecraft:creeper","minecraft:creeper"]"#,
         );
-        write("required_missing", r#"[{"id":"minecraft:missing"},"flower"]"#);
+        write(
+            "required_missing",
+            r#"[{"id":"minecraft:missing"},"flower"]"#,
+        );
         write("nested", r##"["#mixed","minecraft:creeper"]"##);
         write("nested_required_missing", r##"["#nope","flower"]"##);
         write(
@@ -612,7 +618,10 @@ mod tests {
             [flower.clone(), creeper.clone()]
         );
         assert!(read_tag(&root, "nested_required_missing", 0, &known).is_empty());
-        assert_eq!(read_tag(&root, "nested_optional_missing", 0, &known), [flower]);
+        assert_eq!(
+            read_tag(&root, "nested_optional_missing", 0, &known),
+            [flower]
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }
