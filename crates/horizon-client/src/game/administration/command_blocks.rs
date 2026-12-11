@@ -1316,7 +1316,7 @@ mod tests {
                 .registry
                 .default_state("minecraft:command_block")
                 .unwrap();
-            let mut place = |game: &mut Game<'_>, pos: Pos, track_output: bool| {
+            let place = |game: &mut Game<'_>, pos: Pos, track_output: bool| {
                 game.world.set(pos.0, pos.1, pos.2, state).unwrap();
                 let mut command = CommandBlock::default();
                 command.track_output = track_output;
