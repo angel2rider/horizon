@@ -100,7 +100,7 @@ impl Game<'_> {
             return false;
         }
         let tree = self.advancement_tree();
-        let Some(&index) = tree.by_id.get(id.as_str()) else {
+        let Some(&index) = tree.by_id.get(&id.to_string()) else {
             return false;
         };
         if let Some(name) = criterion
@@ -135,7 +135,7 @@ impl Game<'_> {
             return false;
         }
         let tree = self.advancement_tree();
-        let Some(&index) = tree.by_id.get(id.as_str()) else {
+        let Some(&index) = tree.by_id.get(&id.to_string()) else {
             return false;
         };
         if let Some(name) = criterion
