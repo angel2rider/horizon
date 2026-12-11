@@ -5740,10 +5740,12 @@ impl Game<'_> {
         let atp = [at.x, at.y, at.z];
         // Projectile.onHit: the landing is heard.
         self.projectile_landed_event(p.id, p.owner, atp);
-        // Ghast.hurtServer reflects only a LargeFireball direct hit; a small
-        // fireball's damage is ordinary fire, which the ghast's fire
-        // immunity refuses. Keep every other target on the fireball kind.
-        let small_fireball_on_ghast = matches!(p.kind, ProjectileKind::SmallFireball)
+        // Ghast.hurtServer reflects only a LargeFireball direct hit from a
+        // player; a small fireball's damage is ordinary fire, which the
+        // ghast's fire immunity refuses. Keep every other target (and every
+        // non-player owner) on the fireball kind.
+        let small_fireball_on_ghast = p.owner == Some(Who::Player)
+            && matches!(p.kind, ProjectileKind::SmallFireball)
             && match &hit {
                 Hit::Entity {
                     who: Who::Mob(id), ..
@@ -10745,6 +10747,44 @@ mod pickable_projectile_tests {
             stuck,
         ];
         assert_eq!(struck(&list), vec![1, 2, 3]);
+    }
+
+    /// `Ghast.hurtServer`: only a direct `LargeFireball` hit from a player
+    /// reflects (1000 damage); a player's small fireball deals ordinary
+    /// fire damage, which the ghast's fire immunity refuses.
+    #[test]
+    #[ignore = "daily"]
+    fn a_player_small_fireball_does_not_insta_kill_a_ghast() {
+        use horizon_client::mobs::Mob;
+
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:ghast")
+                .unwrap()
+                .clone();
+            let at = Vec3::new(0.5, 64.0, 0.5);
+            game.mobs.push(Mob::new(9001, kind, at, 0.0));
+            let health = game.mobs[0].health;
+            let ball = Projectile::fireball(
+                ProjectileKind::SmallFireball,
+                Vec3::new(0.5, 64.0, 3.5),
+                Some(Who::Player),
+                [0.0, 0.0, -1.0],
+            );
+            game.projectile_hit(
+                &ball,
+                Hit::Entity {
+                    who: Who::Mob(9001),
+                    at,
+                },
+            )
+            .unwrap();
+            let ghast = &game.mobs[0];
+            assert!(ghast.alive(), "the ghast still lives");
+            assert_eq!(ghast.health, health, "the small fireball was refused");
+        });
     }
 
     /// A pearl thrown through a ghast's fireball strikes it (`Projectile.onHit`
