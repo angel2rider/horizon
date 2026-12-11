@@ -1337,7 +1337,10 @@ mod tests {
                 "the tracked block keeps its stamped output"
             );
             assert!(
-                game.command_block((2, 64, 1)).unwrap().last_output.is_none(),
+                game.command_block((2, 64, 1))
+                    .unwrap()
+                    .last_output
+                    .is_none(),
                 "the untracked block stamps nothing"
             );
         });
