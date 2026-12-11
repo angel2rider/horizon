@@ -589,11 +589,11 @@ mod tests {
             r#"["flower",{"id":"minecraft:flower"},{"id":"minecraft:missing","required":false},"minecraft:creeper","minecraft:creeper"]"#,
         );
         write("required_missing", r#"[{"id":"minecraft:missing"},"flower"]"#);
-        write("nested", r#"["#mixed","minecraft:creeper"]"#);
-        write("nested_required_missing", r#"["#nope","flower"]"#);
+        write("nested", r##"["#mixed","minecraft:creeper"]"##);
+        write("nested_required_missing", r##"["#nope","flower"]"##);
         write(
             "nested_optional_missing",
-            r#"[{"id":"#nope","required":false},"flower"]"#,
+            r##"[{"id":"#nope","required":false},"flower"]"##,
         );
         let known: HashMap<Arc<str>, usize> = ["minecraft:flower", "minecraft:creeper"]
             .iter()
