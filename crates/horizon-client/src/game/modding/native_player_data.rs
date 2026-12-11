@@ -79,6 +79,76 @@ impl Game<'_> {
         }
         set
     }
+
+    /// Awards a criterion (or all criteria when `criterion` is `None`) of advancement `id`
+    /// to `player` (`PlayerAdvancements.award`).
+    pub(super) fn player_award_advancement(
+        &mut self,
+        player: PlayerRef,
+        id: &mod_api::Identifier,
+        criterion: Option<&str>,
+    ) -> bool {
+        if self.remote.is_some() {
+            return false;
+        }
+        let is_fake = match self.player_handle_read(player) {
+            Some(PlayerRead::Acting { .. }) => self.lan_acting_fake,
+            Some(PlayerRead::Guest(g)) => g.is_fake(),
+            _ => return false,
+        };
+        if is_fake {
+            return false;
+        }
+        let tree = self.advancement_tree();
+        let Some(&index) = tree.by_id.get(id.as_str()) else {
+            return false;
+        };
+        if let Some(name) = criterion
+            && !tree.list[index].criteria.iter().any(|c| c.name == name)
+        {
+            return false;
+        }
+        let mut awarded = false;
+        self.native_as_player_handle(player, |game| {
+            awarded = game.grant_advancement(index, criterion);
+        });
+        awarded
+    }
+
+    /// Revokes a criterion (or all criteria when `criterion` is `None`) of advancement `id`
+    /// from `player` (`PlayerAdvancements.revoke`).
+    pub(super) fn player_revoke_advancement(
+        &mut self,
+        player: PlayerRef,
+        id: &mod_api::Identifier,
+        criterion: Option<&str>,
+    ) -> bool {
+        if self.remote.is_some() {
+            return false;
+        }
+        let is_fake = match self.player_handle_read(player) {
+            Some(PlayerRead::Acting { .. }) => self.lan_acting_fake,
+            Some(PlayerRead::Guest(g)) => g.is_fake(),
+            _ => return false,
+        };
+        if is_fake {
+            return false;
+        }
+        let tree = self.advancement_tree();
+        let Some(&index) = tree.by_id.get(id.as_str()) else {
+            return false;
+        };
+        if let Some(name) = criterion
+            && !tree.list[index].criteria.iter().any(|c| c.name == name)
+        {
+            return false;
+        }
+        let mut revoked = false;
+        self.native_as_player_handle(player, |game| {
+            revoked = game.revoke_advancement(index, criterion);
+        });
+        revoked
+    }
 }
 
 #[cfg(test)]
