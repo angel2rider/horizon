@@ -264,6 +264,7 @@ fn a_brain_boarding_mob_drops_its_lead() {
 }
 
 #[test]
+#[ignore = "daily"]
 fn a_vehicle_in_another_level_is_the_wrong_dimension() {
     with_game(|game| {
         // A pig in the Nether, and none in the Overworld where the player, a cow and an

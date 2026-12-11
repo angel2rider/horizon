@@ -541,6 +541,7 @@ pub mod tests {
     /// an operation off the window's thread, and anywhere once [`RETRY`] has passed; its later
     /// answer is kept and the window told. Meanwhile an operation on it installs no shader pack.
     #[test]
+    #[ignore = "daily"]
     fn a_game_that_gave_no_answer_is_asked_again() {
         // Not installed here: no other test asks this version.
         let tag = "nightly-2026-11-18-quiet";
