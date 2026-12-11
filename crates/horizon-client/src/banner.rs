@@ -600,23 +600,19 @@ mod tests {
             .enumerate()
             .map(|(i, id)| (Arc::from(*id), i))
             .collect();
-        let names = |got: Vec<Arc<str>>| {
-            got.iter().map(|s| s.as_ref()).collect::<Vec<_>>()
-        };
+        let flower: Arc<str> = Arc::from("minecraft:flower");
+        let creeper: Arc<str> = Arc::from("minecraft:creeper");
         assert_eq!(
-            names(read_tag(&root, "mixed", 0, &known)),
-            ["minecraft:flower", "minecraft:creeper"]
+            read_tag(&root, "mixed", 0, &known),
+            [flower.clone(), creeper.clone()]
         );
         assert!(read_tag(&root, "required_missing", 0, &known).is_empty());
         assert_eq!(
-            names(read_tag(&root, "nested", 0, &known)),
-            ["minecraft:flower", "minecraft:creeper"]
+            read_tag(&root, "nested", 0, &known),
+            [flower.clone(), creeper.clone()]
         );
         assert!(read_tag(&root, "nested_required_missing", 0, &known).is_empty());
-        assert_eq!(
-            names(read_tag(&root, "nested_optional_missing", 0, &known)),
-            ["minecraft:flower"]
-        );
+        assert_eq!(read_tag(&root, "nested_optional_missing", 0, &known), [flower]);
         let _ = fs::remove_dir_all(&root);
     }
 }
