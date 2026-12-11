@@ -1269,8 +1269,13 @@ impl Game<'_> {
         let sound = "minecraft:entity.generic.burn";
         // The host's local copy takes the packet's Players source, so muting
         // the player category silences it on this side too.
-        self.audio
-            .play_unshared_on(mod_api::SoundSource::Players as usize, sound, Some(at), 0.4, pitch);
+        self.audio.play_unshared_on(
+            mod_api::SoundSource::Players as usize,
+            sound,
+            Some(at),
+            0.4,
+            pitch,
+        );
         self.send_level_sound(
             LevelSound::new(sound, at, 0.4, pitch).in_source(mod_api::SoundSource::Players),
             None,
