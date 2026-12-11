@@ -1708,13 +1708,13 @@ mod tests {
         };
         assert_eq!(row.effective_dimensions(), (2.0, 3.0));
         let box_from_dims = row.bounds();
-        assert_eq!(box_from_dims.min, Vec3::new(9.0, 64.0, -5.0));
-        assert_eq!(box_from_dims.max, Vec3::new(11.0, 67.0, -3.0));
+        assert_eq!(box_from_dims.min_position(), Vec3::new(9.0, 64.0, -5.0));
+        assert_eq!(box_from_dims.max_position(), Vec3::new(11.0, 67.0, -3.0));
         assert_eq!(row.render_cull_bounds(row.position), box_from_dims);
 
         row.render_bounds_override = Some([[-5.0, -1.0, -5.0], [5.0, 8.0, 5.0]]);
         let widened = row.render_cull_bounds(row.position);
-        assert_eq!(widened.min, Vec3::new(5.0, 63.0, -9.0));
-        assert_eq!(widened.max, Vec3::new(15.0, 72.0, 1.0));
+        assert_eq!(widened.min_position(), Vec3::new(5.0, 63.0, -9.0));
+        assert_eq!(widened.max_position(), Vec3::new(15.0, 72.0, 1.0));
     }
 }

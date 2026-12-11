@@ -341,26 +341,15 @@ impl Game<'_> {
             let at = row.previous.lerp(row.position, alpha);
             let at_d = DVec3::new(at.x, at.y, at.z);
             let render_bounds = row.render_cull_bounds(at);
-            let lo = DVec3::new(
-                render_bounds.min.x,
-                render_bounds.min.y,
-                render_bounds.min.z,
-            );
-            let hi = DVec3::new(
-                render_bounds.max.x,
-                render_bounds.max.y,
-                render_bounds.max.z,
-            );
+            let min = render_bounds.min_position();
+            let max = render_bounds.max_position();
+            let lo = DVec3::new(min.x, min.y, min.z);
+            let hi = DVec3::new(max.x, max.y, max.z);
             let infinite_bounds = !lo.is_finite() || !hi.is_finite();
             let culling = if infinite_bounds {
                 super::entity_culling::EntityCullDecision::Bypass
             } else {
-                let (width, height) = row.effective_dimensions();
-                let range = super::entity_culling::default_range(
-                    width.max(height),
-                    1.0,
-                    self.settings.entity_distance,
-                );
+                let range = super::entity_culling::default_range(hi - lo, self.view_scale());
                 let Some(sight) = self.entity_sight(camera, at_d, range, lo, hi) else {
                     continue;
                 };
