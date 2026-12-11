@@ -570,4 +570,53 @@ mod tests {
         assert_eq!(&*cow_inline, "entity/banner/inline_art");
         assert_eq!(&*cow_inline, b.layer_texture(&inline));
     }
+
+    #[test]
+    fn banner_tag_entries_dedupe_and_honor_required() {
+        // Vanilla `TagLoader.tryBuildTag` collects into a LinkedHashSet and
+        // `TagEntry.build` fails the whole tag on a missing required entry
+        // (or nested tag) while skipping a missing optional one; a bare id
+        // parses in the minecraft namespace.
+        let root = std::env::temp_dir().join(format!("horizon-banner-tag-{}", std::process::id()));
+        let dir = root.join("data/minecraft/tags/banner_pattern");
+        fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, values: &str| {
+            fs::write(dir.join(format!("{name}.json")), format!("{{\"values\":{values}}}"))
+                .unwrap();
+        };
+        write(
+            "mixed",
+            r#"["flower",{"id":"minecraft:flower"},{"id":"minecraft:missing","required":false},"minecraft:creeper","minecraft:creeper"]"#,
+        );
+        write("required_missing", r#"[{"id":"minecraft:missing"},"flower"]"#);
+        write("nested", r#"["#mixed","minecraft:creeper"]"#);
+        write("nested_required_missing", r#"["#nope","flower"]"#);
+        write(
+            "nested_optional_missing",
+            r#"[{"id":"#nope","required":false},"flower"]"#,
+        );
+        let known: HashMap<Arc<str>, usize> = ["minecraft:flower", "minecraft:creeper"]
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (Arc::from(*id), i))
+            .collect();
+        let names = |got: Vec<Arc<str>>| {
+            got.iter().map(|s| s.as_ref()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(read_tag(&root, "mixed", 0, &known)),
+            ["minecraft:flower", "minecraft:creeper"]
+        );
+        assert!(read_tag(&root, "required_missing", 0, &known).is_empty());
+        assert_eq!(
+            names(read_tag(&root, "nested", 0, &known)),
+            ["minecraft:flower", "minecraft:creeper"]
+        );
+        assert!(read_tag(&root, "nested_required_missing", 0, &known).is_empty());
+        assert_eq!(
+            names(read_tag(&root, "nested_optional_missing", 0, &known)),
+            ["minecraft:flower"]
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }
