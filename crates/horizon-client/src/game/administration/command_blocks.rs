@@ -1318,8 +1318,10 @@ mod tests {
                 .unwrap();
             let place = |game: &mut Game<'_>, pos: Pos, track_output: bool| {
                 game.world.set(pos.0, pos.1, pos.2, state).unwrap();
-                let mut command = CommandBlock::default();
-                command.track_output = track_output;
+                let command = CommandBlock {
+                    track_output,
+                    ..Default::default()
+                };
                 game.world
                     .block_entities
                     .insert(pos, BlockEntity::CommandBlock(Box::new(command)));
