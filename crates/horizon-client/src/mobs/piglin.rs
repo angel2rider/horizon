@@ -2911,6 +2911,8 @@ mod hurt_broadcast_tests {
             w.others = &others;
             for cannot_hunt in [false, true] {
                 let mut piglin = mob(1, Species::Piglin, Vec3::new(0.0, 64.0, 0.0));
+                // Sentinel: construction already set an initial hunt wait.
+                piglin.extra.ints[0] = 42;
                 piglin.extra.piglin.cannot_hunt = cannot_hunt;
                 piglin.ai.last_hurt_by = Some(Who::Mob(9));
                 piglin.ai.last_hurt_by_time = 5;
@@ -2928,7 +2930,7 @@ mod hurt_broadcast_tests {
             "the victim waits before hunting again: {}",
             waits[0]
         );
-        assert_eq!(waits[1], 0, "a piglin that cannot hunt starts no wait");
+        assert_eq!(waits[1], 42, "a piglin that cannot hunt starts no wait");
     }
 }
 

@@ -604,6 +604,12 @@ mod tests {
                 }])
                 .unwrap();
             };
+            // Sentinel: construction already set an initial hunt wait.
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 9001)
+                .unwrap()
+                .extra.ints[0] = 42;
             alert(game);
             let recipient = game.mobs.iter().find(|m| m.id == 9001).unwrap();
             assert_eq!(recipient.ai.target, Some(Who::Mob(9002)));
@@ -625,6 +631,12 @@ mod tests {
                 "re-alerting the held hoglin starts no second wait"
             );
             // A hoglin that cannot be hunted starts no wait in a recipient.
+            // (Sentinel: construction already set an initial hunt wait.)
+            game.mobs
+                .iter_mut()
+                .find(|m| m.id == 9003)
+                .unwrap()
+                .extra.ints[0] = 42;
             game.mobs
                 .iter_mut()
                 .find(|m| m.id == 9002)
@@ -639,7 +651,7 @@ mod tests {
             .unwrap();
             assert_eq!(
                 game.mobs.iter().find(|m| m.id == 9003).unwrap().extra.ints[0],
-                0,
+                42,
                 "an unhuntable hoglin starts no wait"
             );
         });
