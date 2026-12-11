@@ -662,7 +662,7 @@ impl MapData {
         if !self.custom_data.is_empty() {
             let mut mod_store = horizon_core::nbt::Compound::new();
             for (k, v) in &self.custom_data {
-                mod_store.insert(k.as_str(), Tag::Compound(v.clone()));
+                mod_store.insert(JavaString::from(k.as_str()), Tag::Compound(v.clone()));
             }
             data.push(("horizon_mod_data", Tag::Compound(mod_store)));
         }
@@ -2365,7 +2365,10 @@ mod tests {
         assert!(map.custom_data_update(7, 1).is_none());
 
         let mut station = horizon_core::nbt::Compound::new();
-        station.insert("name", Tag::String("North Station".into()));
+        station.insert(
+            JavaString::from("name"),
+            Tag::String("North Station".into()),
+        );
         map.set_custom_data("create:stations", Some(station.clone()));
         assert!(map.dirty);
 

@@ -73,8 +73,11 @@ mod tests {
     #[test]
     fn round_trips_map_custom_data() {
         let mut entry = Compound::new();
-        entry.insert("station", Tag::String("Central".into()));
-        entry.insert("track", Tag::Int(4));
+        entry.insert(
+            horizon_core::nbt::JavaString::from("station"),
+            Tag::String("Central".into()),
+        );
+        entry.insert(horizon_core::nbt::JavaString::from("track"), Tag::Int(4));
         let original = MapCustomData {
             map_id: 17,
             entries: vec![("create:stations".to_owned(), entry)],
