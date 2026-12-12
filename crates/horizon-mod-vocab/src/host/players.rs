@@ -1785,12 +1785,15 @@ pub trait PlayersBackendMut {
     #[access(WorldOnly)]
     fn player_set_advancements(&mut self, player: PlayerRef, json: &str) -> bool;
     /// Side: server.
-    /// Awards a criterion (or every remaining criterion when `criterion` is `None`) of loaded
-    /// advancement `id` to a server player (`PlayerAdvancements.award`). Fires
-    /// `player_advancement_progress`, grants completion rewards and toasts when the advancement
+    /// Awards a criterion of loaded advancement `id` to a server player
+    /// (`PlayerAdvancements.award`). With `criterion` `None` it grants each criterion not yet
+    /// granted, as `/advancement grant` does, but nothing at all once the advancement is done,
+    /// even if some of its criteria were never granted. Fires `player_advancement_progress`,
+    /// grants completion rewards and toasts in the player's own level when the advancement
     /// becomes done, and queues the progress update to the player's client. Returns `true` if
-    /// progress changed; `false` for an unknown advancement or criterion, an already-granted
-    /// target, a fake/stale/unavailable player, or on a client.
+    /// progress changed (with `None`, whenever the advancement was not yet done); `false` for
+    /// an unknown advancement or criterion, an already-granted criterion, an advancement
+    /// already done when `criterion` is `None`, a fake/stale/unavailable player, or on a client.
     #[access(WorldOnly)]
     fn player_award_advancement(
         &mut self,
