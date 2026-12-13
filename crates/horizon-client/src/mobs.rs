@@ -6352,6 +6352,8 @@ mod fire_resistance_damage_tests {
             attacker: Some(Who::Player),
             from: None,
             attacker_species: None,
+            direct: false,
+            direct_on_fire: false,
         };
         assert!(!mob.damage_projectile(level, 5.0, source, None, [0.0, 0.0], false));
         assert!(mob.alive());
