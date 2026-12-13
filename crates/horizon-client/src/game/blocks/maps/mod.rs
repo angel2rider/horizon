@@ -261,12 +261,47 @@ impl MapData {
         }
     }
     /// Sets or removes a per-map mod data entry, marking the map dirty for save and holder sync.
-    pub(super) fn set_custom_data(&mut self, key: &str, data: Option<horizon_core::nbt::Compound>) {
+    /// Refused, with nothing written, when a new key would exceed the synced entry limit or the
+    /// encoded snapshot would exceed the clientbound payload cap: returns false.
+    pub(super) fn set_custom_data(
+        &mut self,
+        key: &str,
+        data: Option<horizon_core::nbt::Compound>,
+    ) -> bool {
+        let previous = self.custom_data.get(key).cloned();
         let changed = match data {
-            Some(compound) => self
-                .custom_data
-                .insert(key.to_owned(), compound)
-                .is_none_or(|prev| prev != self.custom_data[key]),
+            Some(compound) => {
+                if previous.is_none()
+                    && self.custom_data.len() >= horizon_protocol::map_custom_data::MAX_ENTRIES
+                {
+                    return false;
+                }
+                let same = previous.as_ref() == Some(&compound);
+                self.custom_data.insert(key.to_owned(), compound);
+                // i32::MIN has the widest map-id varint, so the check covers every id.
+                let snapshot = horizon_protocol::map_custom_data::MapCustomData {
+                    map_id: i32::MIN,
+                    entries: self
+                        .custom_data
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                };
+                if horizon_protocol::map_custom_data::encode(&snapshot).len()
+                    > horizon_protocol::map_custom_data::MAX_PAYLOAD_BYTES
+                {
+                    match previous {
+                        Some(prev) => {
+                            self.custom_data.insert(key.to_owned(), prev);
+                        }
+                        None => {
+                            self.custom_data.remove(key);
+                        }
+                    }
+                    return false;
+                }
+                !same
+            }
             None => self.custom_data.remove(key).is_some(),
         };
         if changed {
@@ -275,6 +310,7 @@ impl MapData {
                 h.custom_data_dirty = true;
             }
         }
+        true
     }
     /// Builds a `horizon:map_custom_data` payload for `who` if their per-map mod store is dirty.
     fn custom_data_update(
@@ -1593,11 +1629,14 @@ impl Game<'_> {
                 &format!("minecraft:{name}"),
             )
         };
+        // Only a Horizon client reads the mod store payload: gate before building
+        // (and before the holder's dirty flag is cleared).
+        let horizon = g.is_horizon();
         for id in ids {
             let (packet, custom_payload) = match self.maps.data.get_mut(&id) {
                 Some(m) => (
                     m.update_packet(id, conn, kind),
-                    m.custom_data_update(id, conn),
+                    horizon.then(|| m.custom_data_update(id, conn)).flatten(),
                 ),
                 None => (None, None),
             };
@@ -1606,9 +1645,7 @@ impl Game<'_> {
                     p,
                 ));
             }
-            if let Some(custom) = custom_payload
-                && g.is_horizon()
-            {
+            if let Some(custom) = custom_payload {
                 g.send(
                     &horizon_protocol::packets::play::Clientbound::CustomPayload(
                         horizon_protocol::packets::configuration::CustomPayload {

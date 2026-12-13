@@ -16,7 +16,11 @@ use horizon_core::nbt::{Compound, Tag};
 pub const CHANNEL: &str = "horizon:map_custom_data";
 
 /// Maximum number of per-mod entries accepted in one payload.
-const MAX_ENTRIES: usize = 256;
+pub const MAX_ENTRIES: usize = 256;
+
+/// Maximum encoded payload size: the clientbound custom-payload cap. A larger
+/// snapshot is refused at write time so a holder never receives a stale store.
+pub const MAX_PAYLOAD_BYTES: usize = crate::packets::custom_payload::CLIENTBOUND_LIMIT;
 
 /// One map's synced mod store snapshot: map id and `(key, compound)` entries.
 #[derive(Clone, Debug, PartialEq)]

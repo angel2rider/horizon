@@ -1134,10 +1134,7 @@ impl Game<'_> {
             return false;
         }
         match self.map(id) {
-            Some(map) => {
-                map.set_custom_data(key, data);
-                true
-            }
+            Some(map) => map.set_custom_data(key, data),
             None => false,
         }
     }
