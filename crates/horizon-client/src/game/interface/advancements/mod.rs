@@ -1118,7 +1118,8 @@ impl Game<'_> {
         }
         if eligible && self.adv.progress.done(a) {
             // A hook may have reloaded the tree: award the definition it holds now.
-            if let Some(current) = self.adv.tree.get(&a.id) {
+            let tree = Arc::clone(&self.adv.tree);
+            if let Some(current) = tree.get(&a.id) {
                 self.award_definition(current);
             }
         }
