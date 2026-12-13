@@ -1885,7 +1885,7 @@ mod tests {
         });
     }
 
-    struct DeclareVehicle;
+    struct DeclareVehicle(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
 
     #[mod_api::__subscriptions]
     impl Hooks for DeclareVehicle {
@@ -1903,6 +1903,11 @@ mod tests {
                 &[],
             )
             .unwrap();
+        }
+
+        fn entity_mount(&self, _: &mut dyn ServerHost, event: &mut EntityMountEvent<'_>) -> Flow {
+            self.0.lock().unwrap().push(event.vehicle_kind.to_owned());
+            Flow::Continue
         }
     }
 
@@ -1939,9 +1944,10 @@ mod tests {
             .expect("test registration requires the mod API runtime");
         let _phase =
             mod_api::__private::PhaseOwner::scope(mod_api::__private::ModPhase::Registration);
+        let kinds = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
             "testvehicle",
-            Box::new(DeclareVehicle),
+            Box::new(DeclareVehicle(kinds.clone())),
         )]
         .into();
         mod_platform::testing::with_mods(mods, || {
@@ -1977,6 +1983,35 @@ mod tests {
                     game.native_root_vehicle_id(9003, Target::Mob(9003)),
                     Some(9002),
                     "the root walk stops at the general intermediate"
+                );
+                // The row's passenger counts for admission: a second rider is
+                // refused without force, and the mount hook named the
+                // registered type.
+                assert!(
+                    game.seated_passengers(9001)
+                        .iter()
+                        .any(|&(_, id, _)| id == 9003),
+                    "the general row counts its passenger"
+                );
+                assert_eq!(
+                    game.native_vehicle_kind(9001),
+                    "testvehicle:vehicle",
+                    "mount events carry the registered type"
+                );
+                game.mobs.push(Mob::new(9004, pig.clone(), Vec3::ZERO, 0.0));
+                assert!(
+                    !game.start_riding_target(Target::Mob(9004), Target::General(9001), false),
+                    "the seat already holds a passenger"
+                );
+                assert!(game.start_riding_target(Target::Mob(9004), Target::General(9001), true));
+                assert!(
+                    kinds
+                        .lock()
+                        .unwrap()
+                        .iter()
+                        .any(|kind| kind == "testvehicle:vehicle"),
+                    "entity_mount heard the registered type: {:?}",
+                    kinds.lock().unwrap()
                 );
                 // Setters write valid values and refuse invalid ones whole.
                 let vehicle = game.entity(9001).expect("the row resolves");
