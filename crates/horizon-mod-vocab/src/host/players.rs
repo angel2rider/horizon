@@ -208,6 +208,21 @@ pub trait PlayersServerHost {
     #[access(WorldOnly)]
     fn player_last_played(&self, uuid: u128) -> Option<i64>;
     /// Side: server.
+    /// The protocol number a player's client stated in its login handshake
+    /// (`ClientIntentionPacket.protocol`; Paper's `Player#getProtocolVersion`),
+    /// for a server player: a guest's own, and the game's own protocol for the
+    /// single-player owner, whose client runs this build. A fake player has no
+    /// handshake: `None`. None on a client.
+    #[access(WorldOnly)]
+    fn player_protocol(&self, player: PlayerRef) -> Option<i32>;
+    /// Side: server.
+    /// The language a server player's client announced in its settings
+    /// (`ClientInformation.language`; Paper's `Player#locale`): a guest's own
+    /// connection's answer, and the single-player owner's own language
+    /// setting. A fake player has no settings: `None`. None on a client.
+    #[access(WorldOnly)]
+    fn player_locale(&self, player: PlayerRef) -> Option<String>;
+    /// Side: server.
     /// Sends `player` their command tree again, as vanilla does on join, respawn, dimension
     /// change and an operator change: the tree their permission level may use, with the mods' say
     /// on it (a command whose check fails for them is left out). Only that player's client is sent
@@ -1933,6 +1948,24 @@ pub trait PlayersBackendMut {
     /// a stale, unavailable or fake player.
     #[access(WorldOnly)]
     fn player_set_view_distance(&mut self, player: PlayerRef, chunks: i32) -> bool;
+    /// Side: server.
+    /// Sets a server player's crouch (Paper's `Player#setSneaking`): a guest's
+    /// sneaking state and the shift bit of their input together, so their own
+    /// copy and everyone else's crouch until their client's next input packet
+    /// says otherwise; the single-player owner keeps it while their input holds
+    /// no shift. False for a stale, unavailable or fake player, and on a client.
+    #[access(WorldOnly)]
+    fn player_set_sneaking(&mut self, player: PlayerRef, sneaking: bool) -> bool;
+    /// Side: server.
+    /// Removes the player's own copy of the profile property `name` a mod set
+    /// with `player_set_profile_property` (Paper's
+    /// `PlayerProfile#removeProperty`): their login's property of that name
+    /// takes its place again, and the other players see it once the player is
+    /// sent to them again (`player_refresh`). False, with nothing changed, for
+    /// a name no mod property holds, a stale, unavailable or fake player, and
+    /// on a client.
+    #[access(WorldOnly)]
+    fn player_remove_profile_property(&mut self, player: PlayerRef, name: &str) -> bool;
     /// Side: server.
     /// Resolves the selector `token` (`@a`, `@e[type=villager]`, `@p`, a player name) as a command
     /// the player ran would: `@s` and `@p` are them, a `distance` is from them (Paper's

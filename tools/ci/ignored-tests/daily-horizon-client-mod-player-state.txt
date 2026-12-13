@@ -1,0 +1,4 @@
+# The player-state reads and setters a mod asks through the mod API.
+horizon-client game::native_player_client_state::tests::a_guests_protocol_and_locale_are_their_connections lib daily resources
+horizon-client game::native_player_client_state::tests::a_guests_crouch_follows_the_set_sneaking_call lib daily resources
+horizon-client game::native_player_client_state::tests::a_mods_profile_property_is_removed_by_name lib daily resources

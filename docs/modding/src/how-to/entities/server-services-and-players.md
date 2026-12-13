@@ -284,6 +284,22 @@ the mods do not finish within half a second. With no listener the request is not
 The legacy ping of pre-1.7 clients is not asked.
 `host.player_last_played(uuid)` answers when a player, on or off, last played (`Option<i64>`, milliseconds since the Unix epoch). A player who is on reads the current time. A player who is off reads when their player file was last saved, which is their leaving, or a periodic save of a player who has since gone. `None` means the server has no file for that UUID, so the player never joined, and also that no world is open. For a player who is not on, `player_last_played(uuid).is_some()` is Paper's `hasPlayedBefore`.
 
+`player.protocol(host)` reads the protocol number a server player's client stated in its login handshake
+(Paper's `Player#getProtocolVersion`): a guest's own, and the game's own protocol for the single-player
+owner, whose client runs this build. A fake player has no handshake, and a client has no answer.
+`player.locale(host)` reads the language their client announced in its settings (Paper's `Player#locale`):
+a guest's own connection's answer, the owner's own language setting.
+
+`player.set_sneaking(host, true)` sets a server player's crouch (Paper's `Player#setSneaking`): a guest's
+sneaking state and the shift bit of their input together, so their own copy and everyone else's crouch
+until their client's next input packet says otherwise; the single-player owner keeps it while their input
+holds no shift.
+
+`player.remove_profile_property(host, name)` takes back the player's own copy of a profile property a mod
+set with `player.set_profile_property` (Paper's `PlayerProfile#removeProperty`): their login's property of
+that name reads again, and the other players see it once the player is sent to them again
+(`player.refresh`). It returns false, changing nothing, for a name no mod property holds.
+
 ## Turning bots away
 
 Two hooks hear a connection before the server has spent anything on it. Both run off the game thread and have no
