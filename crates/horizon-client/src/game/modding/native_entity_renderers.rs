@@ -335,6 +335,15 @@ impl Game<'_> {
             {
                 continue;
             }
+            // On a remote client only rows the server currently tracks draw:
+            // copies from an earlier session or dimension are stale.
+            if self
+                .remote
+                .as_ref()
+                .is_some_and(|remote| !remote.entities.contains_key(&(row.id as i32)))
+            {
+                continue;
+            }
             let Some(resolved) = general_renderer(row.type_slot) else {
                 continue;
             };
@@ -375,7 +384,9 @@ impl Game<'_> {
                 partial,
                 age: row.age as f32 + partial,
                 yaw: row.previous_rotation[0]
-                    + partial * (row.rotation[0] - row.previous_rotation[0]),
+                    + horizon_client::mobs::living::wrap(
+                        row.rotation[0] - row.previous_rotation[0],
+                    ) * partial,
                 pitch: row.previous_rotation[1]
                     + partial * (row.rotation[1] - row.previous_rotation[1]),
                 living: None,

@@ -217,6 +217,10 @@ mod format {
     pub const PAYLOAD: &str = "Payload";
     /// `Passengers`: the riding records, stored inside their vehicle's.
     pub const PASSENGERS: &str = "Passengers";
+    /// `HorizonMobPassengers`: mob entities riding this general entity, as their
+    /// own save tags. Mobs save as compounds, not general records, so a mixed
+    /// rider tree stores them beside Passengers under their root's tag.
+    pub const MOB_PASSENGERS: &str = "HorizonMobPassengers";
 }
 
 fn doubles(values: [f64; 3]) -> Tag {
@@ -1020,6 +1024,13 @@ impl Game<'_> {
         for (rider, rider_tag) in riders {
             self.insert_general_record(rider.clone(), rider_tag, Some(id), None);
         }
+        // Mob riders saved inside this row's tag (see save_nbt): each loads as
+        // a mob of this vehicle, its own Passengers nested as usual.
+        if let Some(Tag::List(mobs)) = tag.get(format::MOB_PASSENGERS) {
+            for mob in mobs {
+                self.load_mob(mob.clone(), Some(id));
+            }
+        }
     }
 }
 
@@ -1123,6 +1134,26 @@ impl Entity for GeneralRow {
         let record = game.general_row_record(row.id, &mut HashSet::new())?;
         let mut tag = record.to_tag();
         game.write_general_rider_attachments(&mut tag, row.id);
+        // Mobs riding this row save inside its tag (their own compounds, not
+        // general records), and the mob save path keeps them from saving as
+        // roots: the mixed tree reloads whole, as a mob root's Passengers do.
+        let vehicle = row.id;
+        let mob_riders: Vec<usize> = game
+            .mobs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.extra.mount == Some(vehicle) && !m.removed)
+            .map(|(i, _)| i)
+            .collect();
+        if !mob_riders.is_empty() {
+            let tags: Vec<Tag> = mob_riders
+                .into_iter()
+                .map(|i| game.mob_tree_nbt(i))
+                .collect();
+            if let Tag::Compound(compound) = &mut tag {
+                compound.insert(format::MOB_PASSENGERS.into(), Tag::List(tags));
+            }
+        }
         Some((key, tag))
     }
     fn load_nbt(
