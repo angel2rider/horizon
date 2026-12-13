@@ -1,0 +1,2 @@
+# The scoreboard reads a mod asks through the mod API.
+horizon-client game::native_teams::tests::a_holders_score_and_an_entitys_team_are_read lib daily resources

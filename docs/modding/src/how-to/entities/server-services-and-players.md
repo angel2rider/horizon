@@ -521,6 +521,15 @@ stale when its team is removed or the world is opened again. Server only: a refu
 
 `host.team_set_see_friendly_invisibles(team, false)` is `/team modify <team> seeFriendlyInvisibles`: whether members see their invisible teammates (a new team does). It returns whether the value changed, so the same value again, a stale team and a client all read `false`.
 
+`host.scoreboard_score(holder, objective)` reads the value a `ScoreHolder` has on the objective named
+`objective` (Paper's `Objective#getScore`), or `None` when the holder has no score there or there is no
+such objective; `objective` is the name `/scoreboard objectives list` shows. A holder the scoreboard
+cannot key reads `None` too.
+
+`host.entity_team(entity)` reads the name of the team an entity is on (Paper's
+`Entity#getScoreboardTeam`'s name), or `None` when it is on none. A player is keyed by their name, as
+the scoreboard keys players, any other entity by its UUID — the same keys `team_join` writes.
+
 ## Spectator target
 
 `player.spectator_target(host)` is the entity a spectating player's view is on (`ServerPlayer.getCamera`, Paper's `Player#getSpectatorTarget`): `Some(Some(entity))` while they watch one, `Some(None)` through their own eyes (or through a camera that has no entity handle: a dragon part, primed TNT, a falling block), and `None` for a stale, offline or fake player and on a client. A voice-chat mod uses it to let a spectator hear as the player they watch. The `player_start_spectating_entity` and `player_stop_spectating_entity` hooks tell the changes.

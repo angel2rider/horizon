@@ -182,6 +182,34 @@ impl Game<'_> {
         self.score.board.remove_team(&name);
         true
     }
+    /// The value `holder` has on the objective named `objective`.
+    pub(super) fn scoreboard_score(&mut self, holder: ScoreHolder, objective: &str) -> Option<i32> {
+        if self.remote.is_some() {
+            return None;
+        }
+        let key = self.holder_key(&holder)?;
+        self.score
+            .board
+            .score(&key, objective)
+            .map(|score| score.value)
+    }
+    /// The name of the team `entity` is on: a player by their name, any other
+    /// entity by its UUID, as the scoreboard keys holders.
+    pub(super) fn entity_team(&mut self, entity: EntityRef) -> Option<String> {
+        if self.remote.is_some() {
+            return None;
+        }
+        use super::commands::Target;
+        let key = match self.native_entity_target(entity)? {
+            Target::Player => self.target_name(Target::Player).plain(),
+            Target::Guest(conn) => self.command_guest(conn)?.name.clone(),
+            _ => horizon_protocol::crypto::uuid_string(self.entity_uuid(entity)?),
+        };
+        self.score
+            .board
+            .players_team(&key)
+            .map(|team| team.name.clone())
+    }
 }
 
 #[cfg(test)]
@@ -291,6 +319,70 @@ mod tests {
                 game.team_join(red, ScoreHolder::Name("guest13".into())),
                 Err(TeamError::Stale)
             );
+        });
+    }
+
+    /// A holder's score on an objective and an entity's team are read the way
+    /// the scoreboard keys them; missing scores, objectives and teams are
+    /// `None`, as a stale handle is.
+    #[test]
+    #[ignore = "daily"]
+    fn a_holders_score_and_an_entitys_team_are_read() {
+        use horizon_client::mobs::Mob;
+        use horizon_core::geometry::Vec3;
+        with_guests(|game| {
+            game.load_scoreboard();
+            game.score.board.add_objective(
+                "quests",
+                "dummy",
+                serde_json::json!({"text":"Quests"}),
+                horizon_client::scoreboard::RenderType::Integer,
+                false,
+                None,
+            );
+            game.score.board.score_mut("guest12", "quests").value = 7;
+            let guest = game.player(12).unwrap();
+            assert_eq!(
+                game.scoreboard_score(ScoreHolder::Player(guest), "quests"),
+                Some(7),
+                "a player is keyed by name"
+            );
+            assert_eq!(
+                game.scoreboard_score(ScoreHolder::Name("guest12".into()), "quests"),
+                Some(7)
+            );
+            assert_eq!(
+                game.scoreboard_score(ScoreHolder::Name("nobody".into()), "quests"),
+                None,
+                "no score there"
+            );
+            assert_eq!(
+                game.scoreboard_score(ScoreHolder::Name("guest12".into()), "absent"),
+                None,
+                "no such objective"
+            );
+            // An entity's team: the player by name, a mob by UUID.
+            let crew = game.add_team("crew").unwrap();
+            assert_eq!(
+                game.team_join(crew.clone(), ScoreHolder::Name("guest13".into())),
+                Ok(true)
+            );
+            let other = game.player(13).unwrap();
+            assert_eq!(game.entity_team(other.entity()), Some("crew".to_owned()));
+            let pig = game.res.mob_types().get("minecraft:pig").unwrap().clone();
+            game.mobs.push(Mob::new(9100, pig, Vec3::ZERO, 0.0));
+            let mob = game.entity(9100).expect("the mob resolves");
+            assert_eq!(game.entity_team(mob), None, "on no team");
+            assert_eq!(
+                game.team_join(crew, ScoreHolder::Entity(mob)),
+                Ok(true),
+                "a mob is keyed by UUID"
+            );
+            assert_eq!(game.entity_team(mob), Some("crew".to_owned()));
+            // A stale handle reads nothing.
+            let stale =
+                mod_api::EntityRef::new(mod_api::WorldEpoch::new(mob.epoch().get() + 1), mob.id());
+            assert_eq!(game.entity_team(stale), None);
         });
     }
 }

@@ -50,4 +50,21 @@ pub trait ScoreboardServerHost {
     /// no team. False for a stale team and on a client.
     #[access(WorldOnly)]
     fn team_remove(&mut self, team: TeamRef) -> bool;
+    /// Side: server.
+    /// The value the holder `holder` has on the objective named `objective`
+    /// (`Scoreboard.getScore`'s value; Paper's `Objective#getScore`), or `None`
+    /// when the holder has no score there or there is no such objective.
+    /// `objective` is the objective's name as `/scoreboard objectives list`
+    /// shows it. A holder the scoreboard cannot key, and a client, read
+    /// `None` too.
+    #[access(WorldOnly)]
+    fn scoreboard_score(&mut self, holder: ScoreHolder, objective: &str) -> Option<i32>;
+    /// Side: server.
+    /// The name of the team the entity `entity` is on
+    /// (`Scoreboard.getPlayersTeam` of the entity's key; Paper's
+    /// `Entity#getScoreboardTeam`'s name), or `None` when it is on none. A
+    /// player is keyed by their name, as the scoreboard keys players. `None`
+    /// for a stale or unavailable handle and on a client.
+    #[access(WorldOnly)]
+    fn entity_team(&mut self, entity: EntityRef) -> Option<String>;
 }
