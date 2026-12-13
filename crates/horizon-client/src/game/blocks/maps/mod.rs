@@ -2030,9 +2030,8 @@ impl Game<'_> {
                 });
             }
             if let Some(name) = &d.name
-                && let Ok(tag) = self.text_to_nbt(name)
+                && let Ok(text) = horizon_client::api_text::to_engine(name)
             {
-                let text = horizon_client::component::name_text(&tag);
                 let f = self.gui.atlas.font.width_text(&text);
                 if f > 0.0 {
                     let f1 = (25.0 / f).clamp(0.0, 6.0 / 9.0);
@@ -2427,6 +2426,32 @@ mod tests {
         map.set_custom_data("create:stations", None);
         let cleared = map.custom_data_update(7, 1).expect("removal marks dirty");
         assert!(cleared.entries.is_empty());
+    }
+
+    /// A session's start (a new connection or level) forgets the previous
+    /// server's per-map mod data before that server's packets arrive.
+    #[test]
+    #[ignore = "daily"]
+    fn a_new_session_leaves_no_previous_servers_map_mod_data() {
+        use crate::game::native_entity_refs::tests::with_client_game;
+        with_client_game(|game| {
+            let mut store = horizon_core::nbt::Compound::new();
+            store.insert(JavaString::from("gate"), Tag::Byte(1));
+            let payload = horizon_protocol::map_custom_data::MapCustomData {
+                map_id: 3,
+                entries: vec![("create:stations".to_owned(), store.clone())],
+            };
+            game.remote_map_custom_data(&horizon_protocol::map_custom_data::encode(&payload));
+            let map = game.maps.data.get(&3).expect("cached map");
+            assert_eq!(map.custom_data.get("create:stations"), Some(&store));
+
+            game.clear_remote_objects();
+            let map = game.maps.data.get(&3).expect("the map itself is kept");
+            assert!(
+                map.custom_data.is_empty(),
+                "the previous server's mod data is gone"
+            );
+        });
     }
 }
 
