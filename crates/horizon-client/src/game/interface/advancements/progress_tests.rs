@@ -11,6 +11,15 @@ use std::sync::Mutex;
 const ID: &str = "testmod:progress";
 const DATE: &str = "2020-01-02 03:04:05 +0000";
 
+/// Removes its scratch directory on drop, including a panic path.
+struct ScratchDir(std::path::PathBuf);
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[derive(Debug)]
 struct Observation {
     player: u128,
@@ -568,10 +577,11 @@ fn a_completion_awarded_inside_its_own_listener_pays_once() {
     let mods: Mods = vec![ModEntry::new("chain", Box::new(Chain(observed.clone())))].into();
     mod_platform::__private::install(mods);
     let scratch = std::env::current_dir().unwrap().join("chain-data");
+    let _cleanup = ScratchDir(scratch.clone());
     let dir = scratch.join("data/testmod/advancement");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
-        dir.join("chain.json"),
+        dir.join("progress.json"),
         r#"{
         "criteria": {
             "a": {"trigger": "minecraft:tick"},
@@ -612,5 +622,4 @@ fn a_completion_awarded_inside_its_own_listener_pays_once() {
         .unwrap();
         assert_eq!(observed.lock().unwrap().len(), 2, "no repeat grant");
     });
-    std::fs::remove_dir_all(scratch).unwrap();
 }

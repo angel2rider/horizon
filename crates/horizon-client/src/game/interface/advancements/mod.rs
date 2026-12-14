@@ -1316,11 +1316,16 @@ impl Game<'_> {
         if let Some(&index) = self.adv.tree.by_id.get(&a.id) {
             self.progress_changed(index);
         }
-        if eligible && self.adv.progress.done(a) {
-            // A hook may have reloaded the tree: award the definition it holds now.
+        if eligible {
+            // A hook may have reloaded the tree: award the definition it holds
+            // now, and only if it is still done under that definition.
             let tree = Arc::clone(&self.adv.tree);
-            if let Some(current) = tree.get(&a.id) {
-                self.award_definition(current);
+            let award_index = tree.by_id.get(&a.id).copied().filter(|_| {
+                tree.get(&a.id)
+                    .is_some_and(|current| self.adv.progress.done(current))
+            });
+            if let Some(index) = award_index {
+                self.award(index);
             }
         }
         true
@@ -1346,7 +1351,9 @@ impl Game<'_> {
         {
             outer.superseded = true;
         }
-        let replaced = self.replacements_of(player);
+        // `player` is the acting player the caller captured; snapshot its count
+        // before notifying, then compare against that same player afterwards.
+        let replaced = self.replacements();
         self.adv.pending_completions.push(PendingCompletion {
             player,
             advancement: a.id.clone(),
@@ -1360,6 +1367,10 @@ impl Game<'_> {
             .expect("pending completion");
         // Imported progress does not pay out rewards, even if it is complete.
         !pending.superseded && self.replacements_of(player) == replaced
+    }
+    /// How many times a mod replaced the progress of the player the game acts as now.
+    pub(in crate::game) fn replacements(&self) -> u32 {
+        self.replacements_of(self.lan_acting_uuid.unwrap_or(0))
     }
     /// How many times a mod replaced the progress of one player.
     fn replacements_of(&self, player: u128) -> u32 {
@@ -1620,6 +1631,16 @@ impl Game<'_> {
         self.audio
             .play("minecraft:entity.item.pickup", Some(at), 0.2, pitch);
     }
+    /// `PlayerAdvancements.award` once done: `AdvancementRewards.grant`,
+    /// then toast and announcement.
+    fn award(&mut self, index: usize) {
+        if self.lan_acting_fake {
+            return;
+        }
+        let tree = self.adv.tree.clone();
+        self.award_definition(&tree.list[index]);
+    }
+
     /// `PlayerAdvancements.award` once done: `AdvancementRewards.grant`,
     /// then toast and announcement. Callers pass the definition they granted to.
     fn award_definition(&mut self, a: &adv::Advancement) {
