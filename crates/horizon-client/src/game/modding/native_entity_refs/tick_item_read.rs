@@ -57,6 +57,7 @@ mod general_handle_tests {
             payload_bytes: Vec::new(),
             mount: None,
             attachment_lifetime: Default::default(),
+            base: Default::default(),
         }
     }
 
