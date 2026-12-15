@@ -1153,12 +1153,9 @@ mod tests {
             let pig = add_mob(game, 62, "minecraft:pig", Vec3::new(1.5, 64.0, 0.5));
             let cow = add_mob(game, 63, "minecraft:cow", Vec3::new(2.5, 64.0, 0.5));
             let heard = |game: &Game, what: &str| {
-                game.audio
-                    .capture
-                    .as_ref()
-                    .map_or(0, |sounds| {
-                        sounds.iter().filter(|s| s.event.ends_with(what)).count()
-                    })
+                game.audio.capture.as_ref().map_or(0, |sounds| {
+                    sounds.iter().filter(|s| s.event.ends_with(what)).count()
+                })
             };
             let clear = |game: &mut Game| {
                 if let Some(c) = game.audio.capture.as_mut() {
@@ -1166,14 +1163,20 @@ mod tests {
                 }
             };
             game.audio.capture = Some(Vec::new());
-            assert!(game.entity_start_riding(pig, ghast, true), "the first mob boards");
+            assert!(
+                game.entity_start_riding(pig, ghast, true),
+                "the first mob boards"
+            );
             assert_eq!(
                 heard(game, "harness_goggles_down"),
                 1,
                 "goggles down for the first rider"
             );
             clear(game);
-            assert!(game.entity_start_riding(cow, ghast, true), "the second mob boards");
+            assert!(
+                game.entity_start_riding(cow, ghast, true),
+                "the second mob boards"
+            );
             assert_eq!(
                 heard(game, "harness_goggles_down"),
                 0,
@@ -1988,6 +1991,8 @@ mod tests {
             fall_distance: 0.0,
             payload_version: 1,
             payload_bytes: Vec::new(),
+            custom_name: None,
+            custom_name_visible: false,
             mount: None,
             attachment_lifetime: Default::default(),
             base: Default::default(),
