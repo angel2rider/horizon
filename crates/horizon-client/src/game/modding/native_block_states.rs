@@ -576,10 +576,10 @@ mod tests {
                 Some(&Tag::String("east".into()))
             );
             assert!(
-                game.block_state_nbt(air)
+                !game
+                    .block_state_nbt(air)
                     .unwrap()
-                    .get(&JavaString::from("Properties"))
-                    .is_none(),
+                    .contains_key(&JavaString::from("Properties")),
                 "air has no properties"
             );
             // The palette form chunks save ({id, properties}) reads to the same state.
