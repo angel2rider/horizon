@@ -651,6 +651,31 @@ fn rung2_export_unwraps_cache_and_mirrors_divide_fold() {
 }
 
 #[test]
+fn rung2_export_bounds_shared_subgraph_expansion() {
+    let mut graph = DensityGraph::new();
+    let mut root = graph.insert(GraphNode::Constant(1.0)).unwrap();
+    // Every node references the previous one twice, so n + 1 graph nodes
+    // describe 2^n program nodes. The graph is tiny and within the depth
+    // limit; only the export budget bounds the expansion.
+    let depth = MAX_PROGRAM_NODES.ilog2() as usize + 1;
+    for _ in 0..depth {
+        root = graph
+            .insert(GraphNode::Binary {
+                kind: GraphBinary::Add,
+                left: root,
+                right: root,
+            })
+            .unwrap();
+    }
+    let compiler = DensityCompiler::new(graph);
+    assert!(compiler.rung2_blockers(root).is_empty());
+    assert_eq!(
+        compiler.try_export_rung2(root).unwrap_err().reason,
+        ProgramExportReason::ProgramTooLarge
+    );
+}
+
+#[test]
 fn rung2_blockers_classify_each_reachable_blocker_once() {
     let mut graph = DensityGraph::new();
     let four = graph.insert(GraphNode::Constant(4.0)).unwrap();

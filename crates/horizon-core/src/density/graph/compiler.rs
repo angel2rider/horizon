@@ -22,6 +22,8 @@ pub enum ProgramExportReason {
     UnsupportedOperation,
     BoundSampler,
     UnknownFunction,
+    /// The export expanded past MAX_PROGRAM_NODES.
+    ProgramTooLarge,
 }
 
 /// The first (or one collected) reason a definition stays off the tier.
@@ -42,6 +44,11 @@ impl std::fmt::Display for ProgramExportError {
 }
 
 impl std::error::Error for ProgramExportError {}
+
+/// The most program nodes one rung 1-2 export may produce. A shared subgraph
+/// expands once per reference, so a small acyclic graph can describe an
+/// exponentially large program; the budget bounds the allocation, not the graph.
+pub const MAX_PROGRAM_NODES: usize = 1 << 16;
 
 fn push_blocker(
     out: &mut Vec<ProgramExportError>,
@@ -551,6 +558,19 @@ impl DensityCompiler {
     /// an exported program evaluates like the compiled sampler. CPU sampler
     /// compilation is independent and unchanged.
     pub fn try_export_rung2(&self, id: FunctionId) -> Result<DensityProgram, ProgramExportError> {
+        let mut budget = MAX_PROGRAM_NODES;
+        self.export_rung2(id, &mut budget)
+    }
+
+    fn export_rung2(
+        &self,
+        id: FunctionId,
+        budget: &mut usize,
+    ) -> Result<DensityProgram, ProgramExportError> {
+        *budget = budget.checked_sub(1).ok_or(ProgramExportError {
+            node_kind: "program",
+            reason: ProgramExportReason::ProgramTooLarge,
+        })?;
         let entry = self.graph.entry(id).map_err(|_| ProgramExportError {
             node_kind: "unknown function",
             reason: ProgramExportReason::UnknownFunction,
@@ -568,10 +588,10 @@ impl DensityCompiler {
         match node {
             GraphNode::Constant(value) => Ok(DensityProgram::Constant(*value)),
             GraphNode::Reference { input, .. } | GraphNode::Cache(input) => {
-                self.try_export_rung2(*input)
+                self.export_rung2(*input, budget)
             }
             GraphNode::Clamp { input, min, max } => Ok(DensityProgram::Clamp {
-                input: Box::new(self.try_export_rung2(*input)?),
+                input: Box::new(self.export_rung2(*input, budget)?),
                 min: *min,
                 max: *max,
             }),
@@ -597,12 +617,12 @@ impl DensityCompiler {
                 };
                 Ok(DensityProgram::Unary {
                     kind,
-                    input: Box::new(self.try_export_rung2(*input)?),
+                    input: Box::new(self.export_rung2(*input, budget)?),
                 })
             }
             GraphNode::Binary { kind, left, right } => {
-                let left_program = Box::new(self.try_export_rung2(*left)?);
-                let right_program = Box::new(self.try_export_rung2(*right)?);
+                let left_program = Box::new(self.export_rung2(*left, budget)?);
+                let right_program = Box::new(self.export_rung2(*right, budget)?);
                 let right_constant = self
                     .constant(*right)
                     .filter(|_| self.constant(*left).is_none());
