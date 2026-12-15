@@ -176,15 +176,12 @@ impl Session {
             }
             (State::Play, ids::play::clientbound::LOGIN) => {
                 self.set_legacy_secure_chat_enforcement(None);
-                // handleLogin restarts the listener's chat count at 0 (a proxy that
-                // logs the client in again with no reconfiguration between); the
-                // synthesized index restarts with it.
-                self.chat_index.store(0, Ordering::Release);
             }
             _ => {}
         }
         // A packet the translation can't read goes on as it came, as an unknown packet would: Horizon's
         // own reader then skips it or reports it, rather than the connection dropping here.
+        let mut translation_rejected = false;
         let translated = match translate::clientbound(self, state, pinned, &payload) {
             Ok(Some((id, Some(translated)))) => Some((id, translated)),
             Ok(Some((id, None))) => Some((id, payload)),
@@ -194,9 +191,21 @@ impl Session {
                     "Horizon: could not translate {} packet {pinned} ({state:?}): {e}",
                     self.version.name()
                 );
+                translation_rejected = true;
                 Some((pinned, payload))
             }
         };
+        // handleLogin restarts the listener's chat count at 0 (a proxy that logs the
+        // client in again with no reconfiguration between), and the synthesized index
+        // restarts with it. A Login the translation rejects is forwarded as it came
+        // and skipped by the client, which keeps its count: leave this one in step.
+        if state == State::Play
+            && pinned == ids::play::clientbound::LOGIN
+            && !translation_rejected
+            && translated.is_some()
+        {
+            self.chat_index.store(0, Ordering::Release);
+        }
         if state == State::Login
             && let Some((id, payload)) = &translated
             && let Ok(crate::packets::login::Clientbound::Hello(hello)) =
@@ -411,11 +420,40 @@ mod tests {
         // A proxy logs the client in again with no reconfiguration between:
         // handleLogin restarts the count, so the synthesized index does too.
         let login = old_play_id(version, ids::play::clientbound::LOGIN);
-        session.clientbound(login, Vec::new()).unwrap();
+        let mut old_login = Writer::new();
+        old_login.i32(7);
+        old_login.bool(false);
+        old_login.varint(1);
+        old_login.string("minecraft:overworld");
+        for n in [20, 8, 8] {
+            old_login.varint(n);
+        }
+        for flag in [false, true, false] {
+            old_login.bool(flag);
+        }
+        old_login.varint(0); // dimension type
+        old_login.string("minecraft:overworld");
+        old_login.i64(1); // seed
+        old_login.i8(1); // game type
+        old_login.i8(-1); // no previous game type
+        old_login.bool(false); // debug
+        old_login.bool(false); // flat
+        old_login.bool(false); // no last death
+        old_login.varint(0); // portal cooldown
+        old_login.varint(63); // sea level
+        old_login.bool(false); // online mode
+        old_login.bool(false); // enforces secure chat
+        session.clientbound(login, old_login.data.clone()).unwrap();
         assert_eq!(session.reading(), State::Play);
 
         assert_eq!(chat(&session), 0);
         assert_eq!(chat(&session), 1);
+
+        // A Login the translation rejects is forwarded as it came and skipped
+        // by the client, which keeps its count: the synthesized index does too.
+        session.clientbound(login, Vec::new()).unwrap();
+        assert_eq!(chat(&session), 2);
+        assert_eq!(chat(&session), 3);
     }
 
     #[test]

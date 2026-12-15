@@ -654,9 +654,10 @@ mod tests {
     }
 
     /// A local connection with a listed stranger whose chat shows at once;
-    /// returns the friends-only flag to restore.
-    fn connect_index_chat(game: &mut Game<'_>) -> bool {
-        let (client, _server) = horizon_protocol::connection::Pipe::pair();
+    /// returns the friends-only flag to restore and the server end, which the
+    /// caller keeps alive: dropping it closes the connection.
+    fn connect_index_chat(game: &mut Game<'_>) -> (bool, horizon_protocol::connection::Pipe) {
+        let (client, server) = horizon_protocol::connection::Pipe::pair();
         game.connect_local(client, "ChatIndex").unwrap();
         game.settings.chat_delay = 0.0;
         game.settings.file.set(
@@ -666,7 +667,7 @@ mod tests {
         list_index_sender(game);
         let was_only = horizon_client::social::chat_friends_only();
         horizon_client::social::set_chat_friends_only(false);
-        was_only
+        (was_only, server)
     }
 
     /// A legacy proxy may send a second Login with no reconfiguration between:
@@ -678,7 +679,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         with_client_game(|game| {
-            let was_only = connect_index_chat(game);
+            let (was_only, _server) = connect_index_chat(game);
             send_index_chat(game, 0, "before one");
             send_index_chat(game, 1, "before two");
             assert!(
@@ -707,7 +708,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         with_client_game(|game| {
-            let was_only = connect_index_chat(game);
+            let (was_only, _server) = connect_index_chat(game);
             send_index_chat(game, 0, "before reset");
             assert!(
                 index_chat_shows(game, "before reset"),
@@ -740,7 +741,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         with_client_game(|game| {
-            let was_only = connect_index_chat(game);
+            let (was_only, _server) = connect_index_chat(game);
             send_index_chat(game, 0, "in order");
             assert!(
                 index_chat_shows(game, "in order"),
