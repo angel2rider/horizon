@@ -1,7 +1,7 @@
 //! The 1.8.9 crouch pose (`legacyCrouchPose` in `horizon-extras.txt`): a
 //! Horizon PvP & HUD tweak, off by default, so a plain client poses exactly
-//! as vanilla. Only built with `horizon-extras` or for tests.
-#![cfg(feature = "horizon-extras")]
+//! as vanilla. The option only reaches this flag through `horizon-extras`
+//! (the game crate); the shared client library always compiles it.
 
 use super::anim::CrouchOffsets;
 use std::sync::atomic::{AtomicBool, Ordering};

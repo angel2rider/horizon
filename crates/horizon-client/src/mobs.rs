@@ -29,7 +29,6 @@ pub mod conversion;
 pub mod copper_golem;
 pub mod creaking;
 pub mod creaking_heart;
-#[cfg(feature = "horizon-extras")]
 mod crouch_pose;
 pub mod cube;
 pub mod dab;
