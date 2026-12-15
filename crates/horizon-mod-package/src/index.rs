@@ -637,9 +637,9 @@ fn companion_problem(index: &Index, p: &Project) -> Option<String> {
     if primary_id == &p.id {
         return Some("companion_of is its own id".to_string());
     }
-    let primary = index
-        .project(primary_id)
-        .ok_or_else(|| format!("companion_of {primary_id} is not in the index"))?;
+    let Some(primary) = index.project(primary_id) else {
+        return Some(format!("companion_of {primary_id} is not in the index"));
+    };
     if primary.companion_of.is_some() {
         return Some(format!(
             "companion_of {primary_id} is itself a companion package"
