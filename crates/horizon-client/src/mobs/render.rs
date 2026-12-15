@@ -2219,7 +2219,11 @@ pub fn shoulder_parrot(
         super::body_anim::ParrotPose::OnShoulder,
         0.0,
     );
-    let y = if avatar.extra.crouching { -1.3 } else { -1.5 };
+    let y = if avatar.extra.crouching {
+        -1.3 + anim::legacy_crouch_attachment_y()
+    } else {
+        -1.5
+    };
     let x = if left { 0.4 } else { -0.4 };
     let base = base * glam::Mat4::from_translation(glam::Vec3::new(x, y, 0.0));
     // ParrotModel's cutout render type with OverlayTexture.NO_OVERLAY.

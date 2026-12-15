@@ -892,15 +892,25 @@ fn pose_arm(p: &mut Poses, pose: ArmPose, right: bool, h: &Hum) {
 /// Whether crouching humanoids take the 1.8.9 pose instead of vanilla's:
 /// the PvP & HUD option, set by the game each tick (Game::tick_fov), off
 /// by default so a harness or a plain client poses exactly as vanilla.
-static LEGACY_CROUCH_POSE: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-/// Set the flag legacy_crouch_pose reads, from the PvP & HUD option.
-pub fn set_legacy_crouch_pose(on: bool) {
-    LEGACY_CROUCH_POSE.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-/// The flag set_legacy_crouch_pose set.
+/// The flag and the 1.8.9 offsets live in [`super::crouch_pose`], which
+/// only `horizon-extras` builds.
+#[cfg(feature = "horizon-extras")]
+pub use crate::mobs::crouch_pose::{
+    attachment_y as legacy_crouch_attachment_y, enabled as legacy_crouch_pose,
+    set as set_legacy_crouch_pose,
+};
+/// Without `horizon-extras` the 1.8.9 crouch pose is not offered.
+#[cfg(not(feature = "horizon-extras"))]
 pub fn legacy_crouch_pose() -> bool {
-    LEGACY_CROUCH_POSE.load(std::sync::atomic::Ordering::Relaxed)
+    false
+}
+/// Without `horizon-extras` there is no 1.8.9 crouch pose to set.
+#[cfg(not(feature = "horizon-extras"))]
+pub fn set_legacy_crouch_pose(_on: bool) {}
+/// Without `horizon-extras` attachments keep their vanilla crouch offsets.
+#[cfg(not(feature = "horizon-extras"))]
+pub fn legacy_crouch_attachment_y() -> f32 {
+    0.0
 }
 /// The crouch branch's part offsets, in model units: the body pitch, the
 /// arms' added pitch, and each part's added y and z. Vanilla 26.3's
@@ -919,26 +929,20 @@ pub(super) struct CrouchOffsets {
 }
 /// CrouchOffsets for the vanilla or the 1.8.9 crouch pose.
 pub(super) fn crouch_offsets(legacy: bool) -> CrouchOffsets {
+    #[cfg(feature = "horizon-extras")]
     if legacy {
-        CrouchOffsets {
-            body_xrot: 0.5,
-            arm_xrot: 0.4,
-            leg_y: -3.0,
-            leg_z: 4.0,
-            head_y: 1.0,
-            body_y: 0.0,
-            arm_y: 0.0,
-        }
-    } else {
-        CrouchOffsets {
-            body_xrot: 0.5,
-            arm_xrot: 0.4,
-            leg_y: 0.0,
-            leg_z: 4.0,
-            head_y: 4.2,
-            body_y: 3.2,
-            arm_y: 3.2,
-        }
+        return crate::mobs::crouch_pose::offsets();
+    }
+    #[cfg(not(feature = "horizon-extras"))]
+    let _ = legacy;
+    CrouchOffsets {
+        body_xrot: 0.5,
+        arm_xrot: 0.4,
+        leg_y: 0.0,
+        leg_z: 4.0,
+        head_y: 4.2,
+        body_y: 3.2,
+        arm_y: 3.2,
     }
 }
 /// `HumanoidModel.setupAnim` (and `ZombieModel.setupAttackAnimation`).
@@ -1735,6 +1739,7 @@ mod flight_pose_tests {
     /// body, arms and head, 1.8.9 raises the legs and drops the head a
     /// little. Standing takes neither, legacy flag or not.
     #[test]
+    #[cfg(feature = "horizon-extras")]
     fn the_legacy_crouch_pose_raises_the_legs_instead_of_sinking_the_body() {
         let state = State {
             pos: 0.0,
