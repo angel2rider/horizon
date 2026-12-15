@@ -663,7 +663,8 @@ fn a_general_camera_uses_the_rows_effective_height() {
         dragons: &Default::default(),
     };
     let view = entities.view(17).expect("a general row is a camera");
-    assert_eq!(view.eye_height, (3.0f64 * 0.85) as f32);
+    // Java computes `height * 0.85F` in f32: 3.0f * 0.85f, not the f64 product narrowed.
+    assert_eq!(view.eye_height, 3.0f32 * 0.85);
     assert_eq!(view.position, [10.0, 64.0, 20.0]);
     assert_eq!(view.y_rot, 45.0);
 }
