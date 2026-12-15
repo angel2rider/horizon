@@ -2296,6 +2296,18 @@ mod tests {
         assert_eq!(resolved, [7, 9, 8, 8, 1 << 31]);
     }
 
+    #[test]
+    fn print_tracked_sizes() {
+        eprintln!(
+            "SIZES ServerEntity={} Tracked={} Tracker={} Entities={} EntityState={}",
+            std::mem::size_of::<ServerEntity>(),
+            std::mem::size_of::<Tracked>(),
+            std::mem::size_of::<Tracker>(),
+            std::mem::size_of::<Entities>(),
+            std::mem::size_of::<EntityState>(),
+        );
+    }
+
     /// The entity as added this tick, then its updates (one a tick).
     fn added(e: &EntityState) -> ServerEntity {
         ServerEntity::new(e, Some(100), &Riding::default())
