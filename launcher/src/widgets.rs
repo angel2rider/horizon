@@ -281,6 +281,8 @@ pub(crate) fn button(
     let id: SharedString = id.into();
     let label: SharedString = label.into();
     let label = SharedString::from(tr(&label).to_string());
+    let name = label.clone();
+    let a11y_id = id.clone();
     if t.glass {
         return glass_ui::button(id, label, kind, t);
     }
@@ -341,7 +343,12 @@ pub(crate) fn button(
             .pb(px(if kind == Kind::Ghost { 0. } else { 2. }))
             .child(label),
     );
-    keyboard(track_hover(base, id), &t).active(|s| s.opacity(theme::PRESSED).top(px(1.)))
+    crate::a11y::control(
+        a11y_id,
+        keyboard(track_hover(base, id), &t).active(|s| s.opacity(theme::PRESSED).top(px(1.))),
+        gpui::Role::Button,
+        name,
+    )
 }
 
 /// Bytes of a copied single line shown whole in a confirmation toast; a longer line is cut
@@ -450,8 +457,9 @@ pub(crate) fn switch_face(id: impl Into<SharedString>, on: bool, t: &Theme) -> S
     }
     let t = *t;
     let id: SharedString = id.into();
+    let a11y_id = id.clone();
     let knob = if on { t.on_face } else { t.muted };
-    div()
+    let d = div()
         .id(id.clone())
         .relative()
         .flex_none()
@@ -481,7 +489,8 @@ pub(crate) fn switch_face(id: impl Into<SharedString>, on: bool, t: &Theme) -> S
                     Animation::new(theme::MOVE).with_easing(ease_out_quint()),
                     move |d, p| d.left(px(if on { 2. + 20. * p } else { 22. - 20. * p })),
                 ),
-        )
+        );
+    crate::a11y::switch(a11y_id, d, on)
 }
 
 /// A section's title inside a page: a pixel icon in the accent and the name in the pixel face.
