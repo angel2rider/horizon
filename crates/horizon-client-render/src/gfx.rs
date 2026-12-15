@@ -14613,7 +14613,7 @@ impl Renderer {
                     native_render::world_clouds(&mut native_render::WorldClouds {
                         device: &self.device,
                         queue: &self.queue,
-                        pass: &mut *pass,
+                        pass: &mut pass,
                         color_format: self.output.frame.format,
                         size: match &scaled {
                             Some(_) => self.world_post.size().unwrap_or(size),
