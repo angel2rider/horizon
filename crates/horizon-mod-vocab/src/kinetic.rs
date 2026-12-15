@@ -45,8 +45,7 @@ use crate::{CapabilityKey, Direction, LevelRef, ServerHost};
 
 /// How a kinetic node transmits rotation to its neighbours (Create's shaft
 /// and cogwheel). The axis is the node's own rotation axis.
-// no wire: a mod-side transmission kind inside a KineticNode; the graph never crosses the host/guest wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, horizon_mod_api_macros::Wire)]
 #[non_exhaustive]
 pub enum KineticKind {
     /// A shaft: carries rotation straight along its axis, and drives a
@@ -70,8 +69,7 @@ pub enum KineticKind {
 /// are expected to be finite; a non-finite or non-positive speed factor
 /// reads as 1, and non-finite generated speed, capacity and impact read
 /// as 0.
-// no wire: a mod-side node specification; handlers answer it where they are built and the graph stays inside the mod.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, horizon_mod_api_macros::Wire)]
 #[non_exhaustive]
 pub struct KineticNode {
     /// The rotation axis, as the signed direction speed is positive toward.
