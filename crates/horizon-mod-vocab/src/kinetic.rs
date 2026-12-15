@@ -52,9 +52,9 @@ pub enum KineticKind {
     /// cog it meshes with from the side or through the cog's axle.
     Shaft,
     /// A cogwheel: meshes with perpendicular neighbours, negating the
-    /// speed across the mesh and scaling it by its
-    /// [speed factor](KineticNode::with_speed_factor), and carries
-    /// rotation straight along its own axle.
+    /// speed across the mesh and scaling it by the ratio of the two
+    /// cogs' [speed factors](KineticNode::with_speed_factor), and
+    /// carries rotation straight along its own axle.
     Cog,
 }
 
@@ -82,9 +82,11 @@ pub struct KineticNode {
     pub stress_capacity: f32,
     /// Stress impact consumed here.
     pub stress_impact: f32,
-    /// A cog's mesh factor: meshing into this cog multiplies its incoming
-    /// speed by this (1 for equal cogs, 2 for a large cog driving a shaft
-    /// from a small one). Ignored on shafts.
+    /// A cog's mesh factor: crossing a mesh into this cog multiplies the
+    /// incoming speed by this factor divided by the other block's factor
+    /// (1 for equal cogs; a factor of 2 here turns this cog twice as fast
+    /// as a shaft meshing it, and the shaft turns at half this cog's speed
+    /// when the cog drives it). Ignored on shafts.
     pub speed_factor: f32,
 }
 
@@ -142,7 +144,7 @@ impl KineticNode {
         self.generated_speed_rpm != 0.0 && self.generated_speed_rpm.is_finite()
     }
 
-    /// The mesh factor that applies when another node drives this one: a
+    /// The mesh factor that applies across a cog mesh at this node: a
     /// cog's [speed_factor](KineticNode::speed_factor) when it is finite
     /// and positive, else 1 — and always 1 for a shaft.
     pub fn effective_factor(&self) -> f32 {
@@ -211,15 +213,16 @@ fn connects(a: &KineticNode, b: &KineticNode, step: [i32; 3]) -> bool {
 /// The speed `to` turns at when `from` (turning at `from_speed`, in
 /// `from`'s local sign) drives it across their shared step: unchanged
 /// along a shared axis (re-expressed in `to`'s sign), negated across a
-/// cog mesh, and scaled by `to`'s cog factor when `to` is a cog.
+/// cog mesh, scaled there by the ratio of the cogs' factors so driving
+/// a mesh in one direction and back out returns the starting speed.
 fn transmitted(from: &KineticNode, from_speed: f32, to: &KineticNode) -> f32 {
     let mut speed = from_speed;
     if axis_line(from.axis) == axis_line(to.axis) {
         speed *= axis_sign(from.axis) * axis_sign(to.axis);
     } else {
-        speed = -speed;
+        speed = -speed * (to.effective_factor() / from.effective_factor());
     }
-    speed * to.effective_factor()
+    speed
 }
 
 fn finite_or_zero(value: f32) -> f32 {
