@@ -220,7 +220,7 @@ fn walk(dir: &Path, out: &mut BTreeMap<String, Value>, enchantment: bool) {
 /// A root without content mods reads exactly `minecraft`'s, as before.
 fn tag_layers(resources: &Path, kind: &str) -> BTreeMap<String, Vec<Value>> {
     let data = resources.join("data");
-    let mut layers = BTreeMap::new();
+    let mut layers: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for namespace in horizon_items::content_namespaces::tag_namespaces(resources) {
         let mut found = BTreeMap::new();
         walk(
