@@ -101,6 +101,24 @@ def runs_on(block):
     return ""
 
 
+def job_if(block):
+    """The job's if value, a folded (`>-`) one included, whitespace collapsed."""
+    lines = block.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().startswith("if:"):
+            value = line.split("if:", 1)[1].strip()
+            if value in (">-", ">", "|"):
+                indent = len(line) - len(line.lstrip()) + 2
+                folded = []
+                for l in lines[i + 1:]:
+                    if not l.startswith(" " * indent):
+                        break
+                    folded.append(l.strip())
+                value = " ".join(folded)
+            return " ".join(value.split())
+    return ""
+
+
 def routed():
     """(where, triggers, workflow text, job block, runs-on, pools) for every job that can run on our runners."""
     for path in sorted(WORKFLOWS.glob("*.yml")):
@@ -173,9 +191,13 @@ class OwnRunnerTests(unittest.TestCase):
         # frame-identity label (parity-scope's explicit) still queues it on purpose.
         ci = dict(jobs((WORKFLOWS / "ci.yml").read_text()))
         self.assertIn("explicit:", ci["parity-scope"])
-        self.assertIn("needs.parity-scope.outputs.run == 'true'", ci["parity"])
-        self.assertIn("vars.SELF_HOSTED_PARITY == 'true'", ci["parity"])
-        self.assertIn("needs.parity-scope.outputs.explicit == 'true'", ci["parity"])
+        # The whole condition: a `||` in place of the `&&` would queue automatic parity
+        # with SELF_HOSTED_PARITY unset, which no runner would pick up.
+        self.assertEqual(
+            job_if(ci["parity"]),
+            "needs.parity-scope.outputs.run == 'true' && "
+            "(vars.SELF_HOSTED_PARITY == 'true' || needs.parity-scope.outputs.explicit == 'true')",
+        )
 
     def test_forks_reach_only_the_checks_runners(self):
         # An approved fork's pull request ending in 0 runs on horizon-checks like this repository's own (GitHub's

@@ -109,10 +109,11 @@ ordinary pull request doesn't wait for them.
 
 1. reads the whole diff (for a fork, before adding `run-parity`: that runs the fork's code on a maintainer's machine);
 2. adds `run-parity` to a fork's pull request; our own branches run `parity` by themselves when
-   `SELF_HOSTED_PARITY=true` (otherwise add `run-parity`). Since #2448 it tests
+   `SELF_HOSTED_PARITY=true`, and `run-parity` only asks for it deliberately otherwise. Since #2448 it tests
    the pull request merged into main;
-3. merges once `verify` and `parity` pass, nobody's change request is open, and every comment has been read (a
-   "don't merge" from anyone holds it).
+3. merges once `verify` passes, `parity` too when `SELF_HOSTED_PARITY=true` or `run-parity` asked for it, nobody's
+   change request is open, and every comment has been read (a "don't merge" from anyone holds it). A gameplay
+   change waits for its `needs-proof` proof first.
 
 Never merge your own pull request: another Team member reviews and merges it. Never push to, force-push or rebase a
 contributor's branch.
