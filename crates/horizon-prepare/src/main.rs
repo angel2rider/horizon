@@ -216,13 +216,32 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
+    // A subcommand missing its flags refused the command line (exit 2), before any work.
+    let command = assets.as_deref().and_then(|a| a.to_str());
+    let missing = match command {
+        Some("pack-facts") if resources.is_none() || out.is_none() => {
+            Some("pack-facts needs --resources DIR and --out FILE")
+        }
+        Some("assemble")
+            if facts_archive.is_none()
+                || options.inputs.client_jar.is_none()
+                || asset_index.is_none()
+                || options.output.is_none() =>
+        {
+            Some(
+                "assemble needs --facts FILE, --client-jar JAR, --asset-index FILE and --output DIR",
+            )
+        }
+        _ => None,
+    };
+    if let Some(message) = missing {
+        eprintln!("horizon-prepare: error: {message}");
+        return ExitCode::from(2);
+    }
     let root = root.or_else(default_root);
     // Packing and assembling need no research-lock.json: the facts carry the version, and
     // assembling writes into --output.
-    let standalone = matches!(
-        assets.as_deref().and_then(|a| a.to_str()),
-        Some("pack-facts" | "assemble")
-    );
+    let standalone = matches!(command, Some("pack-facts" | "assemble"));
     match root {
         Some(root) => options.root = root,
         None if standalone => {}
