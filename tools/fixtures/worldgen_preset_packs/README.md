@@ -22,11 +22,13 @@ records; their digests must be re-checked against a live generation
 run before any parity claim. No live-generation renders are claimed:
 this is static validation only.
 
-Validate the catalog (pristine pass plus the 14-mutation self-test):
+Validate the catalog (pristine pass plus the 17-mutation self-test):
 
     python3 tools/validate_worldgen_preset_packs.py --self-test
 
 Enable a pack by copying its directory into a world's `datapacks/`
-folder (or the server's). The two override packs take effect as soon
-as they are enabled; the preset packs additionally need datapack
-`worldgen/world_preset` loading.
+folder (or the server's). Enabling reloads the datapack's registries,
+but an open world keeps the terrain generator it was created with: the
+two override packs take effect when the world is reopened, and chunks
+generated after that use the new settings. The preset packs
+additionally need datapack `worldgen/world_preset` loading.

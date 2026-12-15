@@ -11,7 +11,7 @@ preset wrappers stay inert until datapack world_preset records load
 (#19722).
 
 Validated against the pristine catalog by default. With --self-test,
-each of 14 mutations of a copied pack must produce errors; a missed
+each of 17 mutations of a copied pack must produce errors; a missed
 mutation (or any error on the pristine catalog) fails the run.
 """
 import argparse
@@ -35,6 +35,12 @@ CARVER_TYPES = {
     "canyon": "minecraft:canyon",
     "cave_extra_underground": "minecraft:cave",
 }
+# The router fields the decoder requires (RouterField::ALL); a present but
+# null or non-object noise_router is refused by NoiseRouter.from_json.
+ROUTER_REQUIRED = (
+    "temperature", "vegetation", "continents", "erosion", "depth", "ridges",
+    "chunk_surface_level", "final_density",
+)
 # The tuning claims of the catalog, as data: field values each pack's
 # noise settings record must carry (aquifers = the key is present).
 SETTINGS_EXPECT = {
@@ -98,6 +104,13 @@ def check_settings(obj, where, errors):
     for key in ("disable_mob_generation", "legacy_random_source"):
         if key in obj and type(obj[key]) is not bool:
             errors.append(where + ": " + key + " must be a bool")
+    router = obj.get("noise_router")
+    if not isinstance(router, dict):
+        errors.append(where + ": noise_router must be an object, got " + repr(router))
+    else:
+        for key in ROUTER_REQUIRED:
+            if router.get(key) is None:
+                errors.append(where + ": noise_router is missing " + key)
 
 
 def check_preset(obj, pack, where, errors):
@@ -146,7 +159,10 @@ def check_carver(obj, stem_name, where, errors):
     probability = obj.get("probability")
     if type(probability) not in (int, float) or not 0 <= probability <= 1:
         errors.append(where + ": probability must be in [0, 1], got " + repr(probability))
-    y = obj.get("y") or {}
+    y = obj.get("y")
+    if not isinstance(y, dict):
+        errors.append(where + ": y must be an object, got " + repr(y))
+        y = {}
     bounds = {}
     for side in ("min_inclusive", "max_inclusive"):
         bound = y.get(side)
@@ -165,7 +181,7 @@ def validate_pack(pack_dir):
     name = pack_dir.name
     errors = []
     want_files = expected_files(name)
-    actual = {str(p.relative_to(pack_dir)) for p in pack_dir.rglob("*.json")}
+    actual = {p.relative_to(pack_dir).as_posix() for p in pack_dir.rglob("*.json")}
     if actual != want_files:
         errors.append(name + ": JSON inventory mismatch, missing " +
                       repr(sorted(want_files - actual)) + " extra " + repr(sorted(actual - want_files)))
@@ -175,7 +191,13 @@ def validate_pack(pack_dir):
     else:
         try:
             mcmeta = json.loads(mcmeta_path.read_text())
-            pack = mcmeta.get("pack") or {}
+            if not isinstance(mcmeta, dict):
+                errors.append(name + ": pack.mcmeta must be an object")
+                mcmeta = {}
+            pack = mcmeta.get("pack")
+            if not isinstance(pack, dict):
+                errors.append(name + ": pack.mcmeta must carry a pack object")
+                pack = {}
             for bound in ("min_format", "max_format"):
                 if pack.get(bound) not in (121, [121, 0]):
                     errors.append(name + ": pack." + bound + " must be 121, got " + repr(pack.get(bound)))
@@ -195,6 +217,8 @@ def validate_pack(pack_dir):
             continue
         if "/noise_settings/" in rel:
             check_settings(obj, where, errors)
+            if not isinstance(obj, dict):
+                continue
             if name == "drowned_ridges":
                 if obj.get("sea_level") != 256:
                     errors.append(where + ": drowned_ridges sea_level must be 256")
@@ -213,8 +237,11 @@ def validate_pack(pack_dir):
         elif "/carver/" in rel:
             stem_name = Path(rel).stem
             check_carver(obj, stem_name, where, errors)
-            if name == "hollow_depths":
-                y = obj.get("y") or {}
+            if name == "hollow_depths" and isinstance(obj, dict):
+                y = obj.get("y")
+                if not isinstance(y, dict):
+                    y = {}
+
                 if y.get("min_inclusive") != {"absolute": -64}:
                     errors.append(where + ": hollow_depths caves start at y=-64")
                 if y.get("max_inclusive") != {"absolute": 200}:
@@ -263,6 +290,8 @@ def self_test(root):
          lambda d: _mutate(d / settings("drowned_ridges"), lambda o: o.__setitem__("sea_level", 63))),
         ("drowned_aquifers", "drowned_ridges",
          lambda d: _mutate(d / settings("drowned_ridges"), lambda o: o.__setitem__("aquifers", {}))),
+        ("settings_null_router", "summit_peaks",
+         lambda d: _mutate(d / settings("summit_peaks"), lambda o: o.__setitem__("noise_router", None))),
         ("settings_unknown_key", "summit_peaks",
          lambda d: _mutate(d / settings("summit_peaks"), lambda o: o.__setitem__("bogus_key", 1))),
         ("hollow_canyon_top", "hollow_depths",
@@ -290,6 +319,10 @@ def self_test(root):
         ("preset_extra_dimension", "summit_peaks",
          lambda d: _mutate(d / preset("summit_peaks"),
                             lambda o: o["dimensions"].__setitem__("minecraft:custom", {"type": "minecraft:overworld", "generator": {"type": "minecraft:noise"}}))),
+        ("settings_root_not_object", "drowned_ridges",
+         lambda d: (d / settings("drowned_ridges")).write_text("null")),
+        ("carver_root_not_object", "hollow_depths",
+         lambda d: (d / "data/minecraft/worldgen/carver/cave.json").write_text("[]")),
         ("invalid_json", "flooded_archipelago",
          lambda d: (d / settings("flooded_archipelago")).write_text("{not json")),
     ]
