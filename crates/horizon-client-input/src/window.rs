@@ -157,8 +157,9 @@ pub fn vsync_present_mode(supported: &[PresentMode], vsync: bool) -> Option<Pres
 /// fullscreen alike, as in vanilla, falling back to Mailbox and then
 /// Immediate on a surface that offers no Fifo rather than configuring a
 /// mode it does not offer. With VSync off, explicit Mailbox falls back to
-/// tear-free Fifo rather than Immediate; other modes fall back to
-/// vanilla's choice when unavailable.
+/// tear-free Fifo rather than Immediate where Fifo is offered, and to
+/// vanilla's choice where a surface offers neither tear-free mode; other
+/// modes fall back to vanilla's choice when unavailable.
 pub fn chosen_present_mode(
     supported: &[PresentMode],
     vsync: bool,

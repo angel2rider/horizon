@@ -135,6 +135,14 @@ impl Compositor {
         })
     }
 
+    /// Whether presenting here waits for the display: the effective mode
+    /// is Fifo. A requested VSync that fell back to Mailbox or Immediate
+    /// on a surface offering no Fifo does not pace, and the caller keeps
+    /// its software limiter instead of crediting the display (#21436).
+    pub fn waits_for_display(&self) -> bool {
+        self.config.present_mode == wgpu::PresentMode::Fifo
+    }
+
     /// Vsync on: presents wait for the display (Fifo first, then Mailbox).
     /// Off: they don't (Mailbox, else Immediate). A mode the surface does
     /// not offer is never forced: with none of them offered the current
