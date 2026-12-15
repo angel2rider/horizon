@@ -418,7 +418,7 @@ impl Launcher {
                 )
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.go(Page::Mods);
-                    this.github.stage = Stage::Review((**latest).clone(), Some(only.clone()));
+                    this.github.stage = Stage::Review((*latest).clone(), Some(only.clone()));
                     cx.notify();
                 }))
             }
