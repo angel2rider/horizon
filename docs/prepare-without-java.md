@@ -45,8 +45,9 @@ keeps the old resources.
   under the preparation's root and in `worldgen/blocks/`, `worldgen/biome_parameters/` and
   `biome-parameters/`.
 - **Player files** (not packed): the client jar's assets and data, `pack.png`, the asset index,
-  `block-tags.json`, and the world generator's registry bundles and structure templates.
-  `assemble` recreates them from the player's client jar and asset index.
+  `block-tags.json`, `damage-tags.json` and `damage-types.json` (the registry text preparation
+  exports), and the world generator's registry bundles and structure templates. `assemble`
+  recreates them from the player's client jar and asset index.
 - **Run-time files** (neither): the manifest (carried in the index instead), the stamp, the lock,
   `horizon-data.bin`, `horizon-sprites.cache` and logs.
 

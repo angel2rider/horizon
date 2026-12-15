@@ -38,8 +38,9 @@ enum Kind {
     Ignored,
 }
 
-/// The computed tables at the preparation's root, and the two under `worldgen`.
-const TABLES: [&str; 24] = [
+/// The computed tables at the preparation's root, and the two under `worldgen`. A finished
+/// preparation has every one of them ([missing_required]).
+const TABLES: [&str; 22] = [
     "attributes.json",
     "block-behaviours.json",
     "cached-collision.nbt",
@@ -47,8 +48,6 @@ const TABLES: [&str; 24] = [
     "commands.json",
     "creative-inventory.json",
     "damage-catalog.json",
-    "damage-tags.json",
-    "damage-types.json",
     "datafix-tables.json",
     "entity-models.json",
     "entity-types.json",
@@ -107,7 +106,11 @@ fn classify(relative: &str) -> Option<Kind> {
     }
     if matches!(
         relative,
-        "pack.png" | "asset-index.json" | "block-tags.json"
+        "pack.png"
+            | "asset-index.json"
+            | "block-tags.json"
+            | "damage-tags.json"
+            | "damage-types.json"
     ) || relative.starts_with("worldgen/structure/")
     {
         return Some(Kind::Player);
@@ -123,6 +126,24 @@ fn classify(relative: &str) -> Option<Kind> {
         {
             return Some(Kind::Player);
         }
+    }
+    None
+}
+
+/// The first table a finished preparation has that `tables` lacks, or None. The world
+/// generator's preset layouts are either `worldgen/presets.json` or files under
+/// `worldgen/biome_parameters/`, so either satisfies them.
+fn missing_required<'a>(tables: impl Iterator<Item = &'a str>) -> Option<&'static str> {
+    let tables: Vec<&str> = tables.collect();
+    if let Some(missing) = TABLES.iter().find(|name| !tables.contains(name)) {
+        return Some(missing);
+    }
+    if !tables.contains(&"worldgen/presets.json")
+        && !tables
+            .iter()
+            .any(|name| name.starts_with("worldgen/biome_parameters/"))
+    {
+        return Some("worldgen/presets.json");
     }
     None
 }
@@ -168,6 +189,12 @@ fn walk(dir: &Path, prefix: &str, out: &mut Vec<String>) -> Result<(), String> {
 /// (`horizon-facts-<version>.zip`), and returns it. It refuses a folder that is not a finished
 /// preparation of this preparer, and a file it cannot classify.
 pub fn pack_facts(resources: &Path, out: &Path, log: Log) -> Result<PathBuf, String> {
+    // The same lock preparation holds while it replaces tables: a table is hashed and packed
+    // as one version of it. hold_lock creates its folder, so a missing one is refused first.
+    if !resources.is_dir() {
+        return Err(format!("{} is not a preparation", resources.display()));
+    }
+    let _lock = crate::hold_lock(resources, log)?;
     let manifest_path = resources.join(MANIFEST);
     let manifest = crate::read_json(&manifest_path)
         .map_err(|e| format!("{} is not a preparation: {e}", resources.display()))?;
@@ -219,9 +246,9 @@ pub fn pack_facts(resources: &Path, out: &Path, log: Log) -> Result<PathBuf, Str
             }
         }
     }
-    if !tables.iter().any(|name| name == "facts.json") {
+    if let Some(missing) = missing_required(tables.iter().map(String::as_str)) {
         return Err(format!(
-            "{} has no facts.json: it is not a complete preparation",
+            "{} has no {missing}: it is not a complete preparation",
             resources.display()
         ));
     }
@@ -356,6 +383,11 @@ fn read_facts(path: &Path) -> Result<Facts, String> {
     if files != sorted {
         return Err("the facts index names its files out of order or twice".into());
     }
+    if let Some(missing) = missing_required(files.iter().map(|(name, _)| name.as_str())) {
+        return Err(format!(
+            "the facts archive has no {missing}: it is not a complete preparation"
+        ));
+    }
     let mut members = crate::zip_names(&archive)?;
     members.sort();
     let mut expected: Vec<String> = files.iter().map(|(name, _)| name.clone()).collect();
@@ -446,14 +478,24 @@ pub fn assemble(
 
     crate::mkdir(out)?;
     let _lock = crate::hold_lock(out, log)?;
+    // Not current once this replaces anything: --check must not accept a half-replaced output.
+    crate::check::remove_stamp(out)?;
     let mut assets = crate::sounds::assets_from_index(&store, out, &index)?;
     log("Copying the client's assets and data");
     crate::extract_client_resources(sources.client_jar, out, Some(&mut assets))?;
+    // The jar's exported registry text, as preparation writes it: assembly has the client jar,
+    // which holds both sides' data pack.
     let mut client = crate::open_zip(sources.client_jar)?;
-    crate::write_json(
-        &out.join("block-tags.json"),
-        &crate::json_resources(&mut client, "data/minecraft/tags/block/")?,
-    )?;
+    for (name, folder) in [
+        ("block-tags.json", "data/minecraft/tags/block/"),
+        ("damage-tags.json", "data/minecraft/tags/damage_type/"),
+        ("damage-types.json", "data/minecraft/damage_type/"),
+    ] {
+        crate::write_json(
+            &out.join(name),
+            &crate::json_resources(&mut client, folder)?,
+        )?;
+    }
     drop(client);
     crate::write_worldgen_bundles(
         sources.client_jar,
@@ -519,16 +561,24 @@ mod tests {
             &root.join("horizon-prepare.json"),
             format!("{{\"output_version\": {}}}", crate::OUTPUT_VERSION).as_bytes(),
         );
+        // Every table a finished preparation has, and one of the preset layouts.
+        for table in TABLES {
+            write(&root.join(table), b"{}");
+        }
         write(&root.join("facts.json"), b"{\"states\": []}");
-        write(&root.join("cached-collision.nbt"), b"nbt");
-        write(&root.join("worldgen/block_flags.json"), b"[]");
         write(&root.join("worldgen/blocks/cached-support.nbt"), b"support");
         write(&root.join("biome-parameters/overworld.json"), b"{}");
+        write(
+            &root.join("worldgen/biome_parameters/overworld.json"),
+            b"{}",
+        );
         // The player's own files: never in the archive.
         write(
             &root.join("assets/minecraft/textures/block/stone.png"),
             b"\x89PNG",
         );
+        write(&root.join("damage-tags.json"), b"{}");
+        write(&root.join("damage-types.json"), b"{}");
         write(&root.join("data/minecraft/recipe/stick.json"), b"{}");
         write(&root.join("pack.png"), b"icon");
         write(&root.join("asset-index.json"), b"{}");
@@ -567,16 +617,18 @@ mod tests {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect();
-        assert_eq!(
-            files,
-            [
-                "biome-parameters/overworld.json",
-                "cached-collision.nbt",
-                "facts.json",
-                "worldgen/block_flags.json",
-                "worldgen/blocks/cached-support.nbt",
-            ]
-        );
+        let mut expected: Vec<&str> = TABLES.to_vec();
+        expected.extend([
+            "biome-parameters/overworld.json",
+            "worldgen/biome_parameters/overworld.json",
+            "worldgen/blocks/cached-support.nbt",
+        ]);
+        expected.sort();
+        assert_eq!(files, expected);
+        // The jar's registry text is the player's, recreated by assembly, never packed.
+        for player in ["block-tags.json", "damage-tags.json", "damage-types.json"] {
+            assert!(!files.contains(&player), "{player} was packed");
+        }
         assert_eq!(index.get("minecraft").and_then(Value::as_str), Some("9.9"));
         assert_eq!(
             index
@@ -642,6 +694,44 @@ mod tests {
         fs::remove_dir_all(&foreign).unwrap();
     }
 
+    #[test]
+    fn pack_facts_refuses_a_missing_folder_without_creating_it() {
+        let dir = folder("missing");
+        let missing = dir.join("resources");
+        let out = dir.join("facts.zip");
+        let error = pack_facts(&missing, &out, &empty_log).unwrap_err();
+        assert!(error.contains("not a preparation"), "{error}");
+        assert!(!missing.exists());
+        assert!(!out.exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn pack_facts_refuses_an_incomplete_preparation() {
+        let root = preparation("incomplete", "c");
+        fs::remove_file(root.join("items.json")).unwrap();
+        let out = std::env::temp_dir().join(format!(
+            "horizon-facts-incomplete-{}.zip",
+            std::process::id()
+        ));
+        let error = pack_facts(&root, &out, &empty_log).unwrap_err();
+        assert!(error.contains("items.json"), "{error}");
+        assert!(!out.exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pack_facts_takes_either_preset_layout() {
+        let root = preparation("presets", "c");
+        fs::remove_file(root.join("worldgen/biome_parameters/overworld.json")).unwrap();
+        write(&root.join("worldgen/presets.json"), b"{}");
+        let out =
+            std::env::temp_dir().join(format!("horizon-facts-presets-{}.zip", std::process::id()));
+        pack_facts(&root, &out, &empty_log).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        fs::remove_file(&out).unwrap();
+    }
+
     /// A client jar with a version, block tags, sounds and both sides' worldgen data.
     fn client_jar(path: &Path) -> String {
         let mut archive = zip::ZipWriter::new(fs::File::create(path).unwrap());
@@ -659,6 +749,14 @@ mod tests {
             (
                 "data/minecraft/tags/block/mineable/pickaxe.json".into(),
                 b"[\"minecraft:stone\"]".to_vec(),
+            ),
+            (
+                "data/minecraft/damage_type/fall.json".into(),
+                b"{\"message_id\": \"fall\"}".to_vec(),
+            ),
+            (
+                "data/minecraft/tags/damage_type/bypasses_armor.json".into(),
+                b"{\"values\": [\"minecraft:fall\"]}".to_vec(),
             ),
             (
                 "data/minecraft/structure/fossil/spine_1.nbt".into(),
@@ -759,6 +857,19 @@ mod tests {
             .join("data/minecraft/tags/block/mineable/pickaxe.json")
             .is_file());
         assert!(pyjson::loads(&fs::read_to_string(out.join("block-tags.json")).unwrap()).is_ok());
+        // The registry text preparation exports is recreated from the jar, not taken from the
+        // tables: the preparation's copies are not in the archive.
+        let damage_tags =
+            pyjson::loads(&fs::read_to_string(out.join("damage-tags.json")).unwrap()).unwrap();
+        assert_eq!(
+            damage_tags
+                .get("minecraft:bypasses_armor")
+                .and_then(Value::as_str),
+            Some("{\"values\": [\"minecraft:fall\"]}")
+        );
+        let damage_types =
+            pyjson::loads(&fs::read_to_string(out.join("damage-types.json")).unwrap()).unwrap();
+        assert!(damage_types.get("minecraft:fall").is_some());
         // The world generator's bundle and its structure template, from the jar.
         assert!(out.join("worldgen/biomes.json").is_file());
         assert!(out
@@ -778,6 +889,34 @@ mod tests {
             crate::check::check(&version, &out).unwrap(),
             Vec::<String>::new()
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn assemble_drops_the_old_stamp_before_replacing_the_output() {
+        let dir = folder("stale-stamp");
+        let client = dir.join("client.jar");
+        let client_sha = client_jar(&client);
+        let resources = preparation("stale-stamp-prep", &client_sha);
+        let index = asset_index(&dir);
+        let facts = dir.join("facts.zip");
+        pack_facts(&resources, &facts, &empty_log).unwrap();
+        let out = dir.join("out");
+        write(
+            &out.join(crate::check::STAMP),
+            format!("{{\"output_version\": {}}}", crate::OUTPUT_VERSION).as_bytes(),
+        );
+        // A file where assembly makes the world generator's folder: it fails after replacing
+        // the assets and data.
+        write(&out.join("worldgen"), b"not a folder");
+        let sources = Sources {
+            facts: &facts,
+            client_jar: &client,
+            asset_index: &index,
+            assets_dir: None,
+        };
+        assert!(assemble(&sources, &out, &empty_log, &empty_progress).is_err());
+        assert!(!out.join(crate::check::STAMP).exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -855,6 +994,18 @@ mod tests {
             Ok(_) => panic!("a table climbing out of the output was read"),
         };
         assert!(error.contains("safe relative path"), "{error}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn archive_reading_refuses_an_incomplete_table_set() {
+        let dir = folder("incomplete-archive");
+        let facts = archive(&dir, &[("facts.json", b"{\"states\": []}")]);
+        let error = match read_facts(&facts) {
+            Err(error) => error,
+            Ok(_) => panic!("an archive without the baseline tables was read"),
+        };
+        assert!(error.contains("not a complete preparation"), "{error}");
         fs::remove_dir_all(&dir).unwrap();
     }
 
