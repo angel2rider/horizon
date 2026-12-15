@@ -11,6 +11,7 @@ use horizon_client::{
     Result,
     controller_notice::{Notice, NoticeId, Priority},
     controller_ui::Device,
+    flickstick::FlickStick,
     gamepad::{self, Button, Edges, GlyphOf, GlyphStyle, MenuJob, PadState, Route, Rumble},
     keymapping::SNEAK,
     pad_glyph::{Glyph, Glyphs},
@@ -103,6 +104,8 @@ pub(super) struct Pads {
     connections: Vec<Connection>,
     /// The right stick's turn still easing out under the cinematic camera.
     look: gamepad::SmoothLook,
+    /// Flick stick's last stick angle, while the option is on.
+    flick: FlickStick,
     /// The cursor the pad drives in menus.
     pub(super) menu: super::pad_menu::MenuCursor,
     /// The radial menu while its opener is held, and the page it stays on.
@@ -1061,7 +1064,14 @@ impl Game<'_> {
             Some([yaw, pitch]) if yaw.is_finite() && pitch.is_finite() => {
                 (yaw.clamp(-180.0, 180.0), pitch.clamp(-180.0, 180.0))
             }
-            _ => gamepad::look_delta(axes, settings, seconds, scoping),
+            _ if settings.flick_stick => {
+                // Flick stick: the stick's angle turns the view at once, and its tilt pitches it.
+                self.pad.flick.turn(axes, settings, seconds, scoping)
+            }
+            _ => {
+                self.pad.flick.rest();
+                gamepad::look_delta(axes, settings, seconds, scoping)
+            }
         };
         // The cinematic camera eases the stick's turn in and out, as it does the mouse's.
         let (yaw, pitch) = self.pad.look.turn(turn, seconds, self.smooth_camera);
