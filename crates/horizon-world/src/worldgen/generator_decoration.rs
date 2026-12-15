@@ -1634,7 +1634,8 @@ impl PlacementContext for World<'_> {
     fn ensure_can_write(&mut self, position: [i32; 3]) -> Result<bool, PlacementQueryError> {
         Ok(self
             .zone
-            .contains_block(BlockPos::new(position[0], position[1], position[2])))
+            .contains_block(BlockPos::new(position[0], position[1], position[2]))
+            && self.keeps(position))
     }
     /// ProtoChunk.setBlockState: the section and the stage's heightmaps
     /// (nothing on a full chunk: ImposterProtoChunk(chunk, false)).
@@ -1643,7 +1644,7 @@ impl PlacementContext for World<'_> {
         position: [i32; 3],
         state: BlockStateId,
     ) -> Result<(), PlacementQueryError> {
-        if self.is_full_chunk(position) {
+        if self.is_full_chunk(position) || !self.keeps(position) {
             return Ok(());
         }
         self.region
@@ -1658,6 +1659,9 @@ impl PlacementContext for World<'_> {
         [x, y, z]: [i32; 3],
         state: BlockStateId,
     ) -> Result<(), PlacementQueryError> {
+        if !self.keeps([x, y, z]) {
+            return Ok(());
+        }
         self.region
             .chunk_mut(x >> 4, z >> 4)?
             .set_block_raw(x, y, z, state)
