@@ -2,6 +2,7 @@
 use std::{
     collections::VecDeque,
     io,
+    ops::Range,
     sync::{
         Arc, Condvar, Mutex, OnceLock, Weak,
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -17,9 +18,28 @@ use super::Record;
 /// Matches the original `CHUNKS_PER_HELPER` threshold on main.
 const MIN_PARALLEL_CHUNKS: usize = 4;
 
+/// Blocks aimed for per participant (workers plus the caller, which also
+/// helps drain the batch): enough blocks to balance unequal record costs,
+/// without an atomic claim per record.
+const CLAIMS_PER_PARTICIPANT: usize = 4;
+/// The most records one claim takes, so the last claim cannot strand a
+/// long tail on one participant while the others idle.
+const MAX_CLAIM_BLOCK: usize = 16;
+
+fn claim_block(count: usize, workers: usize) -> usize {
+    if count == 0 || workers == 0 {
+        return 1;
+    }
+    let participants = workers
+        .saturating_add(1)
+        .saturating_mul(CLAIMS_PER_PARTICIPANT);
+    count.div_ceil(participants).clamp(1, MAX_CLAIM_BLOCK)
+}
+
 struct Batch {
     work: Box<dyn Fn(usize) + Send + Sync>,
     count: usize,
+    claim: usize,
     next: AtomicUsize,
     remaining: AtomicUsize,
     done_lock: Mutex<bool>,
@@ -92,6 +112,7 @@ impl CompressionPool {
         let batch = Arc::new(Batch {
             work: Box::new(work),
             count,
+            claim: claim_block(count, self.workers),
             next: AtomicUsize::new(0),
             remaining: AtomicUsize::new(count),
             done_lock: Mutex::new(false),
@@ -102,8 +123,8 @@ impl CompressionPool {
             queue.push_back(Arc::clone(&batch));
             self.inner.wake.notify_all();
         }
-        while let Some(i) = next_job(&batch) {
-            run_job(&batch, i);
+        while let Some(range) = next_block(&batch) {
+            run_block(&batch, range);
         }
         let mut finished = batch.done_lock.lock().unwrap_or_else(|e| e.into_inner());
         while !*finished {
@@ -116,24 +137,31 @@ impl CompressionPool {
     }
 }
 
-fn next_job(batch: &Batch) -> Option<usize> {
-    let i = batch.next.fetch_add(1, Ordering::Relaxed);
-    if i < batch.count { Some(i) } else { None }
+fn next_block(batch: &Batch) -> Option<Range<usize>> {
+    let start = batch.next.fetch_add(batch.claim, Ordering::Relaxed);
+    if start >= batch.count {
+        return None;
+    }
+    Some(start..(start + batch.claim).min(batch.count))
 }
 
-fn run_job(batch: &Arc<Batch>, i: usize) {
-    struct Guard<'a>(&'a Arc<Batch>);
+fn run_block(batch: &Arc<Batch>, range: Range<usize>) {
+    struct Guard<'a>(&'a Arc<Batch>, usize);
     impl Drop for Guard<'_> {
         fn drop(&mut self) {
-            if self.0.remaining.fetch_sub(1, Ordering::SeqCst) == 1 {
+            // One subtraction for the whole claimed block, taken even when
+            // the work panics part-way through it, so the batch can finish.
+            if self.1 > 0 && self.0.remaining.fetch_sub(self.1, Ordering::SeqCst) == self.1 {
                 let mut finished = self.0.done_lock.lock().unwrap_or_else(|e| e.into_inner());
                 *finished = true;
                 self.0.done.notify_all();
             }
         }
     }
-    let _guard = Guard(batch);
-    (batch.work)(i);
+    let _guard = Guard(batch, range.len());
+    for i in range {
+        (batch.work)(i);
+    }
 }
 
 fn worker_loop(weak_inner: Weak<Inner>) {
@@ -166,9 +194,9 @@ fn worker_loop(weak_inner: Weak<Inner>) {
         };
         if let Some(batch) = batch {
             let mut did_work = false;
-            while let Some(i) = next_job(&batch) {
+            while let Some(range) = next_block(&batch) {
                 did_work = true;
-                run_job(&batch, i);
+                run_block(&batch, range);
             }
             // Asked while batches keep coming (no gap for the timed check
             // above): give it back between two.
@@ -214,21 +242,28 @@ pub fn compress_records_with_pool(
         return records.iter().map(|(_, r)| compress(r)).collect();
     }
     let records_arc: Arc<[Record]> = records.iter().map(|(_, r)| (*r).clone()).collect();
-    let results: Arc<Mutex<Vec<Option<io::Result<Option<ChunkRecord>>>>>> =
-        Arc::new(Mutex::new((0..count).map(|_| None).collect()));
+    // One result slot per record, each behind its own lock. A claimed block
+    // writes disjoint slots, so publishing a record never waits on a lock
+    // another worker holds for a different record.
+    let slots: Arc<[Mutex<Option<io::Result<Option<ChunkRecord>>>>]> =
+        Arc::from((0..count).map(|_| Mutex::new(None)).collect::<Vec<_>>());
 
     let recs = Arc::clone(&records_arc);
-    let res_lock = Arc::clone(&results);
+    let res_slots = Arc::clone(&slots);
     pool.run(count, move |i| {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compress(&recs[i])))
             .unwrap_or_else(|_| Err(io::Error::other("chunk compression worker panicked")));
-        res_lock.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(res);
+        *res_slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
     });
 
-    let mut guard = results.lock().unwrap_or_else(|e| e.into_inner());
-    guard
-        .drain(..)
-        .map(|opt| opt.unwrap_or_else(|| Err(io::Error::other("compression slot unpopulated"))))
+    slots
+        .iter()
+        .map(|slot| {
+            slot.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .unwrap_or_else(|| Err(io::Error::other("compression slot unpopulated")))
+        })
         .collect()
 }
 
