@@ -87,7 +87,7 @@ fn gamescope_monitor() -> Option<(u16, u16)> {
 /// The gamescope monitor among `monitors`, each (name, width, height): its size. Not merely the
 /// first one, which a docked screen can be.
 #[cfg_attr(not(any(target_os = "linux", target_os = "freebsd")), allow(dead_code))]
-fn monitor_of<I, N>(monitors: I) -> Option<(u16, u16)>
+fn monitor_of<I, N>(mut monitors: I) -> Option<(u16, u16)>
 where
     I: Iterator<Item = (N, u16, u16)>,
     N: AsRef<[u8]>,
