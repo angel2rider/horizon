@@ -115,6 +115,54 @@ impl Read for Disk {
         }
     }
 }
+impl Disk {
+    /// Read into `buf` at `offset`, leaving the handle's position where the
+    /// platform has a positioned read (`pread` on Unix, `seek_read` on
+    /// Windows): a chunk read is then one syscall instead of a seek and a
+    /// read. Elsewhere, and on the test disk, it seeks and reads as before,
+    /// so the bytes and their order are the same either way.
+    fn read_at(&mut self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+        match self {
+            Self::File(file) => {
+                #[cfg(unix)]
+                {
+                    std::os::unix::fs::FileExt::read_at(file, buf, offset)
+                }
+                #[cfg(windows)]
+                {
+                    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+                }
+                #[cfg(not(any(unix, windows)))]
+                {
+                    file.seek(SeekFrom::Start(offset))?;
+                    file.read(buf)
+                }
+            }
+            #[cfg(test)]
+            Self::Sim(sim) => {
+                sim.seek(SeekFrom::Start(offset))?;
+                sim.read(buf)
+            }
+        }
+    }
+
+    /// Fill `buf` from `offset`, looping over short reads the way
+    /// `Read::read_exact` does: `UnexpectedEof` when the file ends first.
+    fn read_exact_at(&mut self, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
+        while !buf.is_empty() {
+            match self.read_at(buf, offset) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => {
+                    buf = &mut buf[n..];
+                    offset += n as u64;
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+}
 impl Write for Disk {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
@@ -342,7 +390,7 @@ fn read_header_with(
 /// error, so a reader skips it the way vanilla does instead of giving up on
 /// the whole region.
 fn read_record(
-    file: &mut (impl Read + Seek),
+    file: &mut Disk,
     directory: &Path,
     chunk: ChunkPos,
     offset: u32,
@@ -351,9 +399,9 @@ fn read_record(
     if offset == 0 {
         return Ok(None);
     }
-    file.seek(SeekFrom::Start(u64::from(offset >> 8) * SECTOR as u64))?;
+    let start = u64::from(offset >> 8) * SECTOR as u64;
     let mut header = [0; 5];
-    if file.read(&mut header)? < header.len() {
+    if file.read_at(&mut header, start)? < header.len() {
         return Ok(None); // "Chunk header is truncated"
     }
     let len = u32::from_be_bytes(header[..4].try_into().unwrap()) as usize;
@@ -383,7 +431,7 @@ fn read_record(
         data
     } else {
         let mut data = vec![0; len - 1];
-        match file.read_exact(&mut data) {
+        match file.read_exact_at(&mut data, start + header.len() as u64) {
             Ok(()) => data,
             Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
             Err(e) => return Err(e),
@@ -1051,10 +1099,9 @@ impl RegionFile {
         if offset == 0 {
             return Ok(false);
         }
-        self.file
-            .seek(SeekFrom::Start(u64::from(offset >> 8) * SECTOR as u64))?;
         let mut header = [0; 5];
-        Ok(self.file.read(&mut header)? == header.len() && header[4] & 128 != 0)
+        let start = u64::from(offset >> 8) * SECTOR as u64;
+        Ok(self.file.read_at(&mut header, start)? == header.len() && header[4] & 128 != 0)
     }
 
     /// The `c.X.Z.mcc` files this region's oversized chunks are stored in
@@ -1168,7 +1215,7 @@ impl RegionHeader {
         }
         let directory = self.path.parent().unwrap_or(Path::new("."));
         read_record(
-            &mut File::open(&self.path)?,
+            &mut Disk::File(File::open(&self.path)?),
             directory,
             chunk,
             self.offsets[i],
@@ -1419,6 +1466,25 @@ mod tests {
                 RETAINED_DECODE_BYTES * 2 + 1
             );
         });
+    }
+
+    #[test]
+    fn a_positioned_read_starts_at_its_offset_and_reports_the_end() {
+        let image: Vec<u8> = (0..64).collect();
+        let drive = Rc::new(RefCell::new(sim::Drive::synced(image)));
+        let mut disk = Disk::Sim(sim::Handle::new(drive));
+        let mut eight = [0; 8];
+        assert_eq!(disk.read_at(&mut eight, 10).unwrap(), 8);
+        assert_eq!(eight, [10, 11, 12, 13, 14, 15, 16, 17]);
+        // Each read starts at its own offset, not where the last one ended.
+        assert_eq!(disk.read_at(&mut eight, 0).unwrap(), 8);
+        assert_eq!(eight, [0, 1, 2, 3, 4, 5, 6, 7]);
+        // A short read loops; the end of the file is UnexpectedEof, with what
+        // was there kept, as Read::read_exact leaves it.
+        let mut tail = [0; 8];
+        let err = disk.read_exact_at(&mut tail, 60).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(&tail[..4], &[60, 61, 62, 63]);
     }
 
     #[test]
