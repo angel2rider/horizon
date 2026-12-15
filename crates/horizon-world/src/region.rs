@@ -385,6 +385,17 @@ fn read_header_with(
     }
     Ok((offsets, timestamps))
 }
+/// The `len` inline payload bytes at `offset`: `None` when the file ends
+/// first (a truncated chunk). The positioned read leaves the handle where it
+/// was, and `read_exact_at` loops over short reads.
+fn read_payload(file: &mut Disk, offset: u64, len: usize) -> io::Result<Option<Vec<u8>>> {
+    let mut data = vec![0; len];
+    match file.read_exact_at(&mut data, offset) {
+        Ok(()) => Ok(Some(data)),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(e) => Err(e),
+    }
+}
 /// `RegionFile.getChunkDataInputStream` for the chunk the header puts at
 /// `offset`: a chunk the file cannot deliver is absent (`null`), not an
 /// error, so a reader skips it the way vanilla does instead of giving up on
@@ -430,11 +441,9 @@ fn read_record(
         }
         data
     } else {
-        let mut data = vec![0; len - 1];
-        match file.read_exact_at(&mut data, start + header.len() as u64) {
-            Ok(()) => data,
-            Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
-            Err(e) => return Err(e),
+        match read_payload(file, start + header.len() as u64, len - 1)? {
+            Some(data) => data,
+            None => return Ok(None),
         }
     };
     Ok(Some(ChunkRecord {
