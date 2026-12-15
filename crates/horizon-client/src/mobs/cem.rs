@@ -1723,6 +1723,90 @@ mod tests {
         assert_eq!(poses.get("head")[0], 0.0);
     }
 
+    /// Fresh Animations' guardian: one `body` entry carries the whole custom
+    /// model (its spine and tail boxes nested in submodels), and the
+    /// `eye`/`tail`/`spine` entries are empty bones the pack's animations read
+    /// the vanilla parts through. `body` is the vanilla `head` (the whole
+    /// guardian hangs off it): were it left unmapped, this file would clear
+    /// the vanilla spikes and tail and draw only the body cube (#21302).
+    #[test]
+    fn fresh_animations_guardian_keeps_its_spines_and_tail() {
+        fn polys(part: &Part) -> usize {
+            part.polygons.len() + part.children.iter().map(polys).sum::<usize>()
+        }
+        let file = r#"{"textureSize": [64, 64], "models": [
+            {"part": "body", "id": "body", "invertAxis": "xy", "translate": [0, -8, 0],
+             "submodels": [
+                {"id": "body2", "invertAxis": "xy", "translate": [0, 8, 0],
+                 "boxes": [{"coordinates": [-6, -6, -8, 12, 12, 16], "textureOffset": [0, 0]}],
+                 "submodels": [
+                    {"id": "spines", "invertAxis": "xy", "translate": [0, 0, 0],
+                     "submodels": [
+                        {"id": "spine_1", "invertAxis": "xy", "translate": [0, 4.5, 7],
+                         "submodels": [
+                            {"id": "spine1_rotation", "invertAxis": "xy",
+                             "translate": [0, 2.5, 0], "rotate": [45, 0, 0],
+                             "boxes": [{"coordinates": [-1, -7, -1, 2, 9, 2],
+                                        "textureOffset": [0, 0]}]}]}]},
+                    {"id": "tail1_1", "invertAxis": "xy", "translate": [0, 0, 7],
+                     "boxes": [{"coordinates": [-2, -2, 0, 4, 4, 8],
+                                "textureOffset": [40, 0]}]}]}]},
+            {"part": "eye"},
+            {"part": "tail1"}, {"part": "tail2"}, {"part": "tail3"},
+            {"part": "spine1"}, {"part": "spine2"}, {"part": "spine3"},
+            {"part": "spine4"}, {"part": "spine5"}, {"part": "spine6"},
+            {"part": "spine7"}, {"part": "spine8"}, {"part": "spine9"},
+            {"part": "spine10"}, {"part": "spine11"}, {"part": "spine12"}
+        ]}"#;
+        let mut head_children: Vec<Part> = (0..12)
+            .map(|i| plane(&format!("spike{i}"), vec![]))
+            .collect();
+        head_children.push(plane("eye", vec![]));
+        head_children.push(plane(
+            "tail0",
+            vec![plane("tail1", vec![plane("tail2", vec![])])],
+        ));
+        let tree = plane("root", vec![plane("head", head_children)]);
+        let files = [
+            ("optifine/cem/guardian.jem", file),
+            ("optifine/cem/elder_guardian.jem", file),
+        ];
+        let models = models(
+            "fa-guardian",
+            &files,
+            &["guardian#main", "elder_guardian#main"],
+            &tree,
+        );
+        for key in ["guardian#main", "elder_guardian#main"] {
+            let layer = models.layer(key).unwrap();
+            let head = get(&layer.model, "head");
+            assert!(
+                head.polygons.is_empty(),
+                "{key}: the vanilla body is replaced"
+            );
+            // The pack's own bone hangs on the head and carries its body,
+            // spine and tail boxes (three boxes, six faces apiece).
+            let bone = head
+                .children
+                .iter()
+                .find(|c| c.name == "cem#0")
+                .unwrap_or_else(|| panic!("{key}: the pack's body bone"));
+            assert_eq!(polys(bone), 18, "{key}: body, spine and tail boxes");
+            // The vanilla spikes, eye and tail the empty entries replace are gone.
+            for i in 0..12 {
+                assert!(
+                    get(&layer.model, &format!("spike{i}")).polygons.is_empty(),
+                    "{key} spike{i}"
+                );
+            }
+            assert!(get(&layer.model, "eye").polygons.is_empty(), "{key} eye");
+            assert!(
+                get(&layer.model, "tail0").polygons.is_empty(),
+                "{key} tail0"
+            );
+        }
+    }
+
     /// Fresh Animations' horse armour reads `neck.ty` to tell rearing from standing: in the
     /// armour's file, as in the horse's, `neck` is the vanilla `head_parts`, at its pose.
     #[test]
