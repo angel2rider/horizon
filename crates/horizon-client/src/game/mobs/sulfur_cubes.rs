@@ -314,6 +314,8 @@ impl Game<'_> {
                 self.mobs[i].extra.point = None;
                 continue;
             }
+            // SulfurCubeSearchForItemsGoal: getEntitiesOfClass over the
+            // (8, 8, 8)-grown box, a box test like the pickup below.
             let reach = m
                 .bounds()
                 .inflate(horizon_core::geometry::Vec3::new(8.0, 8.0, 8.0));
@@ -327,7 +329,7 @@ impl Game<'_> {
             let mut nearest_distance = f64::INFINITY;
             for (j, e) in self.dropped.iter().enumerate() {
                 if e.pickup_delay != 0
-                    || !reach.contains(e.position)
+                    || !reach.intersects(e.bounds())
                     || !sulfur_cube::swallowable(m, &e.stack.item)
                 {
                     continue;
@@ -457,6 +459,44 @@ mod tests {
         assert_eq!(counts(&dropped), [(6, 1), (7, 2)]);
         // Splitting an item's last one empties it, for `remove_dropped`.
         assert_eq!(split_one(&mut dropped, 6), Some((0, true)));
+    }
+
+    /// Mob.aiStep pickup reach (#20559): a sulfur cube swallows a swallowable
+    /// item whose box overlaps its box grown by (1, 0, 1) -- centre up to
+    /// width/2 + 1 + 0.125 away sideways, box top up to the cube's top and
+    /// down to 0.25 below its feet -- and leaves one past that.
+    #[test]
+    #[ignore = "daily"]
+    fn a_sulfur_cube_swallows_by_box_reach() {
+        use horizon_core::geometry::Vec3;
+        crate::game::native_entity_refs::tests::with_game(|game| {
+            let kind = game
+                .res
+                .mob_types()
+                .get("minecraft:sulfur_cube")
+                .unwrap()
+                .clone();
+            let item = kind.tempt.first().expect("a swallowable item").to_string();
+            for (at, takes) in [
+                ([1.3, 0.0, 0.0], true),
+                ([1.5, 0.0, 0.0], false),
+                ([0.0, -0.2, 0.0], true),
+                ([0.0, -0.3, 0.0], false),
+            ] {
+                game.mobs.clear();
+                game.dropped.clear();
+                game.mobs.push(Mob::new(12, kind.clone(), Vec3::ZERO, 0.0));
+                game.creatures.ticked.insert(12);
+                game.spawn_item(ItemStack::new(&item, 1), at, [0.0; 3], 0);
+                game.sulfur_cube_pickups();
+                assert_eq!(
+                    game.mobs[0].extra.body_id().is_some(),
+                    takes,
+                    "item at {at:?}"
+                );
+                assert_eq!(game.dropped.is_empty(), takes, "item at {at:?}");
+            }
+        });
     }
 
     /// `SulfurCube.mobInteract` with flint and steel or a fire charge:
