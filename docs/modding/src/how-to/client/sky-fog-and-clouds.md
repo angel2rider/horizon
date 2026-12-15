@@ -15,8 +15,9 @@ level's clock and weather do not move, and nothing is sent.
 
 ```rust,ignore
 fn sky_environment(&self, _: &dyn ClientHost, event: &mut SkyEnvironmentEvent) {
-    // Noon of the same day, clear and calm.
-    event.day_time = event.day_time.div_euclid(24000) * 24000 + 6000;
+    // Noon of the same day, clear and calm (keeping the time when noon doesn't fit).
+    let noon = i128::from(event.day_time).div_euclid(24000) * 24000 + 6000;
+    event.day_time = i64::try_from(noon).unwrap_or(event.day_time);
     event.rain = 0.0;
     event.thunder = 0.0;
 }
@@ -70,7 +71,8 @@ bodies, for a mod's own sky layer.
 
 ## Limits
 
-Answer fast and keep requests bounded: these run every frame (the sky hook may run more
-than once per frame), and none of them may hold state across frames in the event. See the
+Answer fast and keep requests bounded: the per-frame hooks run every frame (the sky hook
+may run more than once per frame), `build_stars` runs once per renderer, and none of them may
+hold state across frames in the event. See the
 [API reference](../../reference/api.md) for the generated signatures and each hook's
 full contract.
