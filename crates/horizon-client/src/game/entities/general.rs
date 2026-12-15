@@ -752,6 +752,35 @@ pub struct GeneralStore {
     pub walked: Vec<bool>,
 }
 
+impl GeneralStore {
+    /// Takes `id`'s row out of the list (`Entity.setRemoved` for a remote
+    /// entity): the row no longer resolves for a seat or a draw. True when a
+    /// row left.
+    pub fn remove(&mut self, id: u32) -> bool {
+        let before = self.rows.len();
+        self.rows.retain(|row| row.id != id);
+        self.rows.len() != before
+    }
+
+    /// Clears every row's mount link to an entity in `removed`, as
+    /// `Entity.setRemoved` stops its passengers riding: those riders walk
+    /// and save as roots. True when a link changed, which retires the rider
+    /// adjacency (the rows' own write stamp does not see it).
+    pub fn dismount_from(&mut self, removed: &FxHashSet<u32>) -> bool {
+        let mut dismounted = false;
+        for row in self.rows.iter_mut() {
+            if row.mount.is_some_and(|vehicle| removed.contains(&vehicle)) {
+                row.mount = None;
+                dismounted = true;
+            }
+        }
+        if dismounted {
+            self.mount_writes += 1;
+        }
+        dismounted
+    }
+}
+
 /// Root-to-rider adjacency of the general rows, as a first-child and
 /// next-sibling index over the rows' places: rebuilt in place, and only
 /// when the rows' storage changed or a mount was rewritten, so a stable
@@ -881,6 +910,60 @@ impl Game<'_> {
             };
             crate::game::persist::write_attachments(rider, row.id, &self.entity_attachments);
             self.write_general_rider_attachments(rider, row.id);
+        }
+    }
+
+    /// Write every mob riding a saved general row into that row's own record,
+    /// at every depth of the tree: a mob on a nested rider is the nested row's
+    /// passenger, not the root's. Mobs save as their own compounds under
+    /// `HorizonMobPassengers`, and `save_mob` keeps them from saving as roots
+    /// while their vehicle is a saved general row, so one left out here would
+    /// be written nowhere and lost on reload.
+    fn write_general_mob_riders(&mut self, tag: &mut Tag, vehicle: u32) {
+        let mob_riders: Vec<usize> = self
+            .mobs
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.extra.mount == Some(vehicle) && !m.removed)
+            .map(|(i, _)| i)
+            .collect();
+        if !mob_riders.is_empty() {
+            let tags: Vec<Tag> = mob_riders
+                .into_iter()
+                .map(|i| self.mob_tree_nbt(i))
+                .collect();
+            if let Tag::Compound(compound) = &mut *tag {
+                compound.insert(format::MOB_PASSENGERS.into(), Tag::List(tags));
+            }
+        }
+        // The riders' records sit inside `Passengers` in the order the tree
+        // was built, so each resolves back to its row by UUID and mount.
+        let riders: Vec<u32> = match tag.get(format::PASSENGERS) {
+            Some(Tag::List(list)) => list
+                .iter()
+                .filter_map(|rider| {
+                    let Some(Tag::IntArray(words)) = rider.get(format::UUID) else {
+                        return None;
+                    };
+                    if words.len() != 4 {
+                        return None;
+                    }
+                    let uuid = [words[0], words[1], words[2], words[3]];
+                    self.resident_entities
+                        .general
+                        .rows
+                        .iter()
+                        .find(|row| row.uuid == uuid && row.mount == Some(vehicle))
+                        .map(|row| row.id)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let Some(Tag::List(rider_tags)) = tag.get_mut(format::PASSENGERS) else {
+            return;
+        };
+        for (rider_tag, rider) in rider_tags.iter_mut().zip(riders) {
+            self.write_general_mob_riders(rider_tag, rider);
         }
     }
 
@@ -1317,29 +1400,12 @@ impl Entity for GeneralRow {
         if !keys.contains(&key) {
             return None;
         }
-        let record = game.general_row_record(row.id, &mut HashSet::new())?;
+        // Copied out: the writer below borrows the game mutably.
+        let row_id = row.id;
+        let record = game.general_row_record(row_id, &mut HashSet::new())?;
         let mut tag = record.to_tag();
-        game.write_general_rider_attachments(&mut tag, row.id);
-        // Mobs riding this row save inside its tag (their own compounds, not
-        // general records), and the mob save path keeps them from saving as
-        // roots: the mixed tree reloads whole, as a mob root's Passengers do.
-        let vehicle = row.id;
-        let mob_riders: Vec<usize> = game
-            .mobs
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.extra.mount == Some(vehicle) && !m.removed)
-            .map(|(i, _)| i)
-            .collect();
-        if !mob_riders.is_empty() {
-            let tags: Vec<Tag> = mob_riders
-                .into_iter()
-                .map(|i| game.mob_tree_nbt(i))
-                .collect();
-            if let Tag::Compound(compound) = &mut tag {
-                compound.insert(format::MOB_PASSENGERS.into(), Tag::List(tags));
-            }
-        }
+        game.write_general_rider_attachments(&mut tag, row_id);
+        game.write_general_mob_riders(&mut tag, row_id);
         Some((key, tag))
     }
     fn load_nbt(
@@ -1386,6 +1452,64 @@ mod spawn_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bare live row, enough for the store's list operations.
+    fn row(id: u32, mount: Option<u32>) -> GeneralRow {
+        GeneralRow {
+            id,
+            uuid: [id as i32, 0, 0, 0],
+            join: JoinSeq::UNJOINED,
+            type_slot: 0,
+            position: Vec3::ZERO,
+            previous: Vec3::ZERO,
+            velocity: Vec3::ZERO,
+            rotation: [0.0, 0.0],
+            previous_rotation: [0.0, 0.0],
+            age: 0,
+            dimensions_override: None,
+            render_bounds_override: None,
+            fall_distance: 0.0,
+            payload_version: 0,
+            payload_bytes: Vec::new(),
+            custom_name: None,
+            custom_name_visible: false,
+            mount,
+            attachment_lifetime: Default::default(),
+            base: Default::default(),
+        }
+    }
+
+    /// A remote removal takes the row out of the list, so a later `seat()`
+    /// cannot resolve it.
+    #[test]
+    fn a_removed_row_leaves_the_list() {
+        let mut store = GeneralStore::default();
+        store.rows.push(row(1, None));
+        store.rows.push(row(2, Some(1)));
+        assert!(store.remove(1));
+        assert!(store.rows.iter().all(|r| r.id != 1));
+        assert!(!store.remove(1), "removing it again changes nothing");
+    }
+
+    /// A removed vehicle stops its general riders riding, and the changed
+    /// mount retires the rider index; an unrelated mount link stays.
+    #[test]
+    fn a_removed_vehicle_dismounts_general_riders() {
+        let mut store = GeneralStore::default();
+        store.rows.push(row(1, None));
+        store.rows.push(row(2, Some(1)));
+        store.rows.push(row(3, Some(9)));
+        let removed: FxHashSet<u32> = [1].into_iter().collect();
+        assert!(store.dismount_from(&removed));
+        assert_eq!(store.mount_writes, 1);
+        assert_eq!(store.rows.iter().find(|r| r.id == 2).unwrap().mount, None);
+        assert_eq!(
+            store.rows.iter().find(|r| r.id == 3).unwrap().mount,
+            Some(9)
+        );
+        assert!(!store.dismount_from(&removed), "nothing rides it any more");
+        assert_eq!(store.mount_writes, 1);
+    }
 
     fn record(uuid: [i32; 4], type_key: &str) -> GeneralEntityRecord {
         GeneralEntityRecord {
