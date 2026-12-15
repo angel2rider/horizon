@@ -350,7 +350,8 @@ fn a_dead_players_held_cursor_and_grid_stay_in_custody_while_the_rest_drops() {
                 at: Location::PlayerSlot { player: 1, slot: 0 },
             });
             assert!(
-                sink.query_as(0, &Query::Quarantine(stack.stack_id), 1, Actor::Server).lines[0]
+                sink.query_as(0, &Query::Quarantine(stack.stack_id), 1, Actor::Server)
+                    .lines[0]
                     .ends_with("held.")
             );
             stack
@@ -445,7 +446,14 @@ fn a_creeper_blast_kills_a_guest_and_drops_its_inventory_where_it_stood() {
                 g.dead = false;
                 // Wounded, so the adjacent blast kills it whatever its
                 // exposure and the difficulty scaling leave of the damage.
+                // The blast hurts the body, not the guest record: a second
+                // rule value reuses the body the first death left dead at
+                // zero, and the blast would be refused.
                 g.health = 10.0;
+                if let Some(body) = g.motion.as_mut() {
+                    body.health.dead = false;
+                    let _ = body.set_health(10.0, false);
+                }
                 g.position = AT;
                 g.inventory[0] = Some(stack("diamond", 10));
                 g.inventory[1] = Some(stack("oak_log", 32));
