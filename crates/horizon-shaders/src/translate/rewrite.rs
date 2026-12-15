@@ -84,14 +84,25 @@ impl Stage<'_> {
             // Set by our `main` from the frame's matrices (gbuffers.rs).
             p.push_str(
                 "mat4 hz_ModelViewMatrix; mat4 hz_ProjectionMatrix; mat4 hz_ModelViewProjectionMatrix;\n\
-                 mat4 hz_ModelViewMatrixInverse; mat4 hz_ProjectionMatrixInverse; mat3 hz_NormalMatrix; mat4 hz_TextureMatrix[8];\n",
+                 mat4 hz_ModelViewMatrixInverse; mat4 hz_ProjectionMatrixInverse; mat3 hz_NormalMatrix; mat4 hz_TextureMatrix[8];\n\
+                 mat4 hz_ModelViewMatrixTranspose; mat4 hz_ModelViewMatrixInverseTranspose;\n\
+                 mat4 hz_ProjectionMatrixTranspose; mat4 hz_ProjectionMatrixInverseTranspose;\n\
+                 mat4 hz_ModelViewProjectionMatrixInverse; mat4 hz_ModelViewProjectionMatrixTranspose; mat4 hz_ModelViewProjectionMatrixInverseTranspose;\n\
+                 mat4 hz_TextureMatrixInverse[8]; mat4 hz_TextureMatrixTranspose[8]; mat4 hz_TextureMatrixInverseTranspose[8];\n",
             );
         } else {
             p.push_str(
                 "const mat4 hz_ModelViewMatrix = mat4(1.0); const mat4 hz_ProjectionMatrix = mat4(2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, -1.0, -1.0, 0.0, 1.0);\n\
                  const mat4 hz_ModelViewProjectionMatrix = hz_ProjectionMatrix; const mat4 hz_ModelViewMatrixInverse = mat4(1.0); const mat3 hz_NormalMatrix = mat3(1.0);\n\
                  const mat4 hz_ProjectionMatrixInverse = mat4(0.5, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.5, 0.5, 0.0, 1.0);\n\
-                 const mat4 hz_TextureMatrix[8] = mat4[8](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n",
+                 const mat4 hz_TextureMatrix[8] = mat4[8](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n\
+                 const mat4 hz_ModelViewMatrixTranspose = mat4(1.0); const mat4 hz_ModelViewMatrixInverseTranspose = mat4(1.0);\n\
+                 const mat4 hz_ProjectionMatrixTranspose = mat4(2.0, 0.0, 0.0, -1.0, 0.0, 2.0, 0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0);\n\
+                 const mat4 hz_ProjectionMatrixInverseTranspose = mat4(0.5, 0.0, 0.0, 0.5, 0.0, 0.5, 0.0, 0.5, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0);\n\
+                 const mat4 hz_ModelViewProjectionMatrixInverse = hz_ProjectionMatrixInverse; const mat4 hz_ModelViewProjectionMatrixTranspose = hz_ProjectionMatrixTranspose; const mat4 hz_ModelViewProjectionMatrixInverseTranspose = hz_ProjectionMatrixInverseTranspose;\n\
+                 const mat4 hz_TextureMatrixInverse[8] = mat4[8](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n\
+                 const mat4 hz_TextureMatrixTranspose[8] = mat4[8](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n\
+                 const mat4 hz_TextureMatrixInverseTranspose[8] = mat4[8](mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n",
             );
         }
         if self.kind == ShaderStage::Vertex {

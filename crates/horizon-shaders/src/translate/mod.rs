@@ -327,11 +327,62 @@ fn translate(
     gbuffers: Option<&GbuffersInputs>,
     shadow: bool,
 ) -> Result<Program, Vec<Error>> {
-    let matrices = if shadow {
+    let mut matrices = if shadow {
         GBUFFERS_MATRICES.replace("gbuffer", "shadow")
     } else {
         GBUFFERS_MATRICES.to_owned()
     };
+    // The compatibility profile's other matrix forms, for the packs that read them: what
+    // `main` sets is the pass's matrices (the shadow camera's in a shadow program).
+    let reads = |name: &str| uses_name(&vertex.code, name) || uses_name(&fragment.code, name);
+    for (builtin, matrix) in [
+        (
+            "gl_ModelViewMatrixTranspose",
+            "hz_ModelViewMatrixTranspose = transpose(hz_ModelViewMatrix);",
+        ),
+        (
+            "gl_ModelViewMatrixInverseTranspose",
+            "hz_ModelViewMatrixInverseTranspose = transpose(hz_ModelViewMatrixInverse);",
+        ),
+        (
+            "gl_ProjectionMatrixTranspose",
+            "hz_ProjectionMatrixTranspose = transpose(hz_ProjectionMatrix);",
+        ),
+        (
+            "gl_ProjectionMatrixInverseTranspose",
+            "hz_ProjectionMatrixInverseTranspose = transpose(hz_ProjectionMatrixInverse);",
+        ),
+        (
+            "gl_ModelViewProjectionMatrixInverse",
+            "hz_ModelViewProjectionMatrixInverse = hz_ModelViewMatrixInverse * hz_ProjectionMatrixInverse;",
+        ),
+        (
+            "gl_ModelViewProjectionMatrixTranspose",
+            "hz_ModelViewProjectionMatrixTranspose = transpose(hz_ModelViewProjectionMatrix);",
+        ),
+        (
+            "gl_ModelViewProjectionMatrixInverseTranspose",
+            "hz_ModelViewProjectionMatrixInverseTranspose = transpose(hz_ModelViewMatrixInverse * hz_ProjectionMatrixInverse);",
+        ),
+    ] {
+        if reads(builtin) {
+            writeln!(matrices, "    {matrix}").unwrap();
+        }
+    }
+    if reads("gl_TextureMatrixInverse")
+        || reads("gl_TextureMatrixTranspose")
+        || reads("gl_TextureMatrixInverseTranspose")
+    {
+        // Slots 1 and 2 hold the lightmap matrix, the rest are identity.
+        matrices.push_str(
+            "    mat4 hz_lightInverse = mat4(vec4(256.0, 0.0, 0.0, 0.0), vec4(0.0, 256.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(-8.0, -8.0, 0.0, 1.0));\n    \
+             mat4 hz_lightTranspose = mat4(vec4(1.0 / 256.0, 0.0, 0.0, 1.0 / 32.0), vec4(0.0, 1.0 / 256.0, 0.0, 1.0 / 32.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n    \
+             mat4 hz_lightInverseTranspose = mat4(vec4(256.0, 0.0, 0.0, -8.0), vec4(0.0, 256.0, 0.0, -8.0), vec4(0.0, 0.0, 1.0, 0.0), vec4(0.0, 0.0, 0.0, 1.0));\n    \
+             hz_TextureMatrixInverse = mat4[8](mat4(1.0), hz_lightInverse, hz_lightInverse, mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n    \
+             hz_TextureMatrixTranspose = mat4[8](mat4(1.0), hz_lightTranspose, hz_lightTranspose, mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n    \
+             hz_TextureMatrixInverseTranspose = mat4[8](mat4(1.0), hz_lightInverseTranspose, hz_lightInverseTranspose, mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0), mat4(1.0));\n",
+        );
+    }
     let (vertex_flat, fragment_flat) = (
         reachability::prepare(vertex),
         reachability::prepare(fragment),
@@ -2774,6 +2825,48 @@ in VertexData {{ {member} }} vIn;
             .map(|u| u.name.as_str())
             .collect();
         for name in ["shadowModelView", "shadowProjection", "gbufferModelView"] {
+            assert!(names.contains(&name), "{name} missing from {names:?}");
+        }
+    }
+
+    /// The compatibility profile's other matrix forms are the pass's matrices: a shadow
+    /// program reads the shadow camera's inverse, transposed and inverse-transposed ones, and
+    /// the texture matrices' forms.
+    #[test]
+    fn shadow_compatibility_matrix_forms_translate() {
+        let vsh = "#version 120\nvoid main() {\n\
+                   vec4 p = gl_ModelViewProjectionMatrixInverse * gl_Vertex;\n\
+                   gl_Position = p + gl_ModelViewMatrixTranspose * vec4(1.0)\n\
+                       + gl_ModelViewMatrixInverseTranspose * vec4(1.0)\n\
+                       + gl_ProjectionMatrixTranspose * vec4(1.0)\n\
+                       + gl_ProjectionMatrixInverseTranspose * vec4(1.0)\n\
+                       + gl_ModelViewProjectionMatrixTranspose * vec4(1.0)\n\
+                       + gl_ModelViewProjectionMatrixInverseTranspose * vec4(1.0)\n\
+                       + gl_TextureMatrixInverse[1] * vec4(1.0)\n\
+                       + gl_TextureMatrixTranspose[1] * vec4(1.0)\n\
+                       + gl_TextureMatrixInverseTranspose[1] * vec4(1.0);\n}";
+        let fsh = "#version 120\nvoid main() { gl_FragData[0] = vec4(gl_ModelViewProjectionMatrixInverse[3][3]); }";
+        let files = [("shaders/shadow.vsh", vsh), ("shaders/shadow.fsh", fsh)];
+        let pack = Pack::from_zip_bytes("matrix-forms.zip", zip(&files)).unwrap();
+        let m = Macros::standard();
+        let p = translate_shadow(
+            &preprocess(&pack, "shadow.vsh", &m),
+            &preprocess(&pack, "shadow.fsh", &m),
+            &GbuffersInputs {
+                body: "    hz_Vertex = vec4(0.5);\n".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
+        let names: Vec<&str> = (p.interface.uniforms.iter())
+            .map(|u| u.name.as_str())
+            .collect();
+        for name in [
+            "shadowModelView",
+            "shadowModelViewInverse",
+            "shadowProjection",
+            "shadowProjectionInverse",
+        ] {
             assert!(names.contains(&name), "{name} missing from {names:?}");
         }
     }
