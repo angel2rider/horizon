@@ -245,7 +245,10 @@ pub fn villager_birth<L: VillagerLevel + ?Sized>(
 
 /// `NearestItemSensor.doTick` for the villagers whose sensor is due: the
 /// nearest dropped item within 32 blocks that `Villager.wantsToPickUp`
-/// accepts and the villager sees, or none.
+/// accepts and the villager sees, or none. A villager that cannot pick
+/// up loot gets none: vanilla gates `GoToWantedItem` on
+/// `canPickUpLoot()`, and Horizon's brain gate keeps a stale memory
+/// from being targeted if the flag later clears.
 pub fn villager_item_sense<L: VillagerLevel + ?Sized>(l: &mut L) {
     if l.dropped().is_empty() {
         let p = l.parts();
@@ -267,7 +270,11 @@ pub fn villager_item_sense<L: VillagerLevel + ?Sized>(l: &mut L) {
             && p.ticked.contains(&m.id)
             && villager_brain::take_item_scan(m)
         {
-            due.push(i);
+            if m.can_pick_up_loot() {
+                due.push(i);
+            } else {
+                villager_brain::set_wanted_item(m, None);
+            }
         }
     }
     if due.is_empty() {
