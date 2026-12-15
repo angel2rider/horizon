@@ -3169,7 +3169,7 @@ impl OptionsUi {
             Page::ModBrowser => self.mod_browser_rows(),
             Page::ModProject => self.mod_project_rows(),
             Page::NativeMod(i) => self.native_rows(s, i),
-            Page::Added(i) => self.added_rows(i),
+            Page::Added(i) => self.added_rows(s, i),
             _ => {
                 let _ = s;
                 Vec::new()
