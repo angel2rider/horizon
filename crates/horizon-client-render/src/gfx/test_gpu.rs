@@ -24,6 +24,19 @@ pub(crate) fn optional_device() -> Option<(wgpu::Adapter, wgpu::Device, wgpu::Qu
 }
 
 #[cfg(test)]
+/// The noop backend's device: buffers and resource stubs but no rendering, so a
+/// test of what a renderer creates needs no GPU. The caller must hold [`lock`].
+pub(crate) fn noop_device() -> (wgpu::Device, wgpu::Queue) {
+    let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+    descriptor.backends = wgpu::Backends::NOOP;
+    descriptor.backend_options.noop = wgpu::NoopBackendOptions::enabled();
+    let instance = wgpu::Instance::new(descriptor);
+    let adapter =
+        pollster::block_on(instance.request_adapter(&Default::default())).expect("noop adapter");
+    pollster::block_on(adapter.request_device(&Default::default())).expect("noop device")
+}
+
+#[cfg(test)]
 /// Find an adapter, reporting an unavailable adapter without hiding other failures.
 pub(crate) fn adapter() -> Option<wgpu::Adapter> {
     let instance = instance();

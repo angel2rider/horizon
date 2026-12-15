@@ -308,6 +308,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_stock_mesh_is_ready_before_the_first_draw() {
+        let _guard = crate::gfx::test_gpu::lock();
+        let (device, _queue) = crate::gfx::test_gpu::noop_device();
+        let stars = Stars::new(&device, (wgpu::TextureFormat::Rgba16Float, true));
+        assert!(stars.vertices.is_some());
+        assert_eq!(stars.count, star_triangles().len() as u32);
+        // A listener can still replace or suppress the mesh at the first draw.
+        assert!(stars.hook_pending);
+    }
+
+    #[test]
     fn stars_lie_on_the_sky_sphere_as_whole_quads() {
         let triangles = star_triangles();
         // About 52% of the cube's random points fall inside the unit ball.
