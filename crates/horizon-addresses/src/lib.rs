@@ -60,6 +60,11 @@ pub const MODPACK_DOWNLOAD_HOSTS: &[&str] = &[
     "maven.neoforged.net",
 ];
 
+/// The file hosts a content mod's `[[assets.fetch]]` address may name: Modrinth's CDN and
+/// CurseForge's, where the original file of a ported mod lives. `cargo horizon-mod use-assets`
+/// checks it; the manifest reader leaves the host to the caller.
+pub const CONTENT_ASSET_HOSTS: &[&str] = &["cdn.modrinth.com", "edge.forgecdn.net"];
+
 /// The cosmetics service: cosmetics, emotes, "Show me as a Horizon player"
 /// (`HORIZON_COSMETICS_API` overrides it).
 pub const COSMETICS_API: &str = "https://cosmetics2.playhorizon.dev";

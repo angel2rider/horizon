@@ -739,6 +739,7 @@ Horizon's own and third-party addresses (Horizon layer):
 | `afri-network.co.za` | the withdrawn partner server, so the game can remove the entry it added | `horizon-addresses` |
 | `horizon-rust.github.io/horizon-mods`, `github.com/horizon-rust/horizon-mods` | the mod registry index and files: a build of this repository alone asks the player for a registry | `horizon-mods/src/index*.rs`, `cargo-horizon-mod` |
 | `api.modrinth.com`, `cdn.modrinth.com` | the in-game resource pack browser, modpack porting | `pack_browser.rs`, `horizon-port-pack` |
+| `cdn.modrinth.com`, `edge.forgecdn.net` | a content mod's `[[assets.fetch]]` file address | `horizon-addresses`, checked by `cargo horizon-mod use-assets` |
 | `github.com`, `raw.githubusercontent.com`, `gitlab.com`, `maven.neoforged.net` | modpack porting's sources | `horizon-port-pack` |
 | `playhorizon.dev` | the download link shown with no resources | `no_resources.rs` |
 | `playhorizon.dev/download` | the newest launcher, named when the game refuses a folder its launcher never registered | `horizon-addresses`, given by `horizon-official` |

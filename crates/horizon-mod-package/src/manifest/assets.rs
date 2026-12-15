@@ -15,10 +15,6 @@ use std::{
 pub const MAX_FETCH: u64 = 512 << 20;
 /// The most `[[assets.fetch]]` entries one manifest may list.
 pub const MAX_FETCHES: usize = 64;
-/// The hosts a fetch may point at: Modrinth's CDN and CurseForge's. A mod cannot point the
-/// game anywhere else, so a manifest never names an arbitrary server.
-pub const FETCH_HOSTS: [&str; 2] = ["cdn.modrinth.com", "edge.forgecdn.net"];
-
 /// The `[assets]` table, holding the hash-pinned files the mod's assets come from.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -90,7 +86,8 @@ impl TryFrom<Fields> for AssetsFetch {
     }
 }
 
-/// A pinned download address: `https` with a trusted host, no port and no user info.
+/// A pinned download address: `https` with a host, no port and no user info. Which hosts are
+/// trusted is the caller's policy, not the reader's.
 fn checked_url(url: &str) -> Result<(), String> {
     let rest = url
         .strip_prefix("https://")
@@ -100,12 +97,6 @@ fn checked_url(url: &str) -> Result<(), String> {
     if authority.is_empty() || authority.contains(['@', ':']) {
         return Err(format!(
             "[[assets.fetch]] url {url:?} must be https://<host>/<path>, with no port or user info"
-        ));
-    }
-    if !FETCH_HOSTS.contains(&authority) {
-        return Err(format!(
-            "[[assets.fetch]] url host {authority:?} is not one the player trusts; use one of {}",
-            FETCH_HOSTS.join(", ")
         ));
     }
     Ok(())
@@ -133,6 +124,13 @@ impl AssetsFetch {
     /// The address this file is downloaded from.
     pub fn url(&self) -> &str {
         &self.url
+    }
+    /// The host this file is downloaded from: the address's authority, which the caller checks
+    /// against its trusted-host policy.
+    pub fn host(&self) -> &str {
+        let rest = self.url.strip_prefix("https://").unwrap_or(&self.url);
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        &rest[..end]
     }
     /// The exact file's SHA-512, 128 lowercase hex digits.
     pub fn sha512(&self) -> &str {
@@ -715,9 +713,16 @@ mod tests {
             m.assets.fetch[0].take().to_vec(),
             ["assets/create".to_string()]
         );
+        // The reader checks the address's shape, not its host: that is the caller's policy.
+        let plain = manifest(&entry(
+            "https://example.com/x.jar",
+            &hash,
+            19,
+            "assets/create",
+        ));
+        assert_eq!(plain.assets.fetch[0].host(), "example.com");
         for bad in [
             entry("http://cdn.modrinth.com/x.jar", &hash, 19, "assets/create"),
-            entry("https://example.com/x.jar", &hash, 19, "assets/create"),
             entry(
                 "https://cdn.modrinth.com:8443/x.jar",
                 &hash,
@@ -764,25 +769,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = dir.path().join("assets");
         let bytes = zip_bytes(&[
-            ("assets/create/textures/block/cog.png", b"png"),
-            ("assets/create/lang/en_us.json", b"{}"),
+            ("assets/ruby/textures/block/cog.png", b"png"),
+            ("assets/ruby/lang/en_us.json", b"{}"),
             ("assets/other/textures/block/x.png", b"x"),
-            ("data/create/recipe/x.json", b"{}"),
+            ("data/ruby/recipe/x.json", b"{}"),
         ]);
-        let fetch = staged(&bytes, vec!["assets/create".into()], &store);
+        let fetch = staged(&bytes, vec!["assets/ruby".into()], &store);
         let m = manifest("");
         let layer = fetch.resolve(&store, &m).unwrap();
         assert_eq!(
             layer.files().to_vec(),
             [
-                "assets/create/lang/en_us.json".to_string(),
-                "assets/create/textures/block/cog.png".to_string()
+                "assets/ruby/lang/en_us.json".to_string(),
+                "assets/ruby/textures/block/cog.png".to_string()
             ]
         );
         assert_eq!(layer.path(), fetch.cache_path(&store).as_path());
 
         // A take matching nothing, a foreign namespace and a bad file are refused.
-        let empty = staged(&bytes, vec!["assets/create/models".into()], &store);
+        let empty = staged(&bytes, vec!["assets/ruby/models".into()], &store);
         assert!(matches!(
             empty.resolve(&store, &m),
             Err(FetchError::EmptyTake { .. })

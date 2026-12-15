@@ -343,9 +343,10 @@ take = ["assets/create"]
 | `size` | integer | The exact file's size in bytes |
 | `take` | array of strings | The `assets/<namespace>` path prefixes taken from it |
 
-**The address.** `url` is `https` with no port and no user info, on a host the player already
-trusts: `cdn.modrinth.com` (Modrinth's CDN) or `edge.forgecdn.net` (CurseForge's). A manifest
-naming any other host is refused, so a mod cannot point the game anywhere.
+**The address.** `url` is `https` with no port and no user info. The manifest reader checks
+that shape, not the host: the tools that record or download an address apply the player-trust
+policy (`horizon-addresses`'s `CONTENT_ASSET_HOSTS`: `cdn.modrinth.com`, Modrinth's CDN, or
+`edge.forgecdn.net`, CurseForge's). `cargo horizon-mod use-assets` refuses any other host.
 
 **The store.** The file lives once in `<game home>/assets/<sha512>`
 (`$HORIZON_HOME/assets` when set), beside the jar store, shared by every mod that names the

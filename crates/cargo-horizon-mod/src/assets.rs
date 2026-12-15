@@ -72,6 +72,13 @@ fn use_assets_in(
     let bytes = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let size = bytes.len() as u64;
     let mut fetch = AssetsFetch::new(url, sha512_of(&bytes), size)?;
+    if !horizon_addresses::CONTENT_ASSET_HOSTS.contains(&fetch.host()) {
+        return Err(format!(
+            "--url host {:?} is not one the player trusts; use one of {}",
+            fetch.host(),
+            horizon_addresses::CONTENT_ASSET_HOSTS.join(", ")
+        ));
+    }
     fetch = fetch.with_take(take)?;
     let names = archive_names(path)?;
     for entry in fetch.take() {
@@ -210,5 +217,32 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("already listed"), "{err}");
+    }
+
+    #[test]
+    fn use_assets_refuses_a_host_the_player_does_not_trust() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mod_dir = tmp.path().join("mod");
+        fs::create_dir_all(&mod_dir).unwrap();
+        fs::write(
+            mod_dir.join(MANIFEST),
+            "id = 'demo'\nname = 'Demo'\nversion = '0.1.0'\napi = '0.2'\ncapabilities = ['registries']\n",
+        )
+        .unwrap();
+        let archive = tmp.path().join("original.jar");
+        make_archive(&archive);
+        let store = tmp.path().join("home/assets");
+        let before = fs::read_to_string(mod_dir.join(MANIFEST)).unwrap();
+        let err = use_assets_in(
+            &mod_dir,
+            &archive,
+            vec!["assets/demo".into()],
+            "https://example.com/demo.jar".into(),
+            &store,
+        )
+        .unwrap_err();
+        assert!(err.contains("not one the player trusts"), "{err}");
+        assert_eq!(fs::read_to_string(mod_dir.join(MANIFEST)).unwrap(), before);
+        assert!(!store.exists());
     }
 }

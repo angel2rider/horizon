@@ -201,8 +201,9 @@ checked as the manifest's `take` is and against the archive: an entry that match
 refused. Only `assets/` prefixes are taken, and every taken file must stay in one of the mod's own
 namespaces. A file already listed is an error; edit its entry instead.
 
-The address must be `https` on a host the player already trusts (Modrinth's `cdn.modrinth.com` or
-CurseForge's `edge.forgecdn.net`), with no port and no user info. The store is keyed by the hash, so two
+`use-assets` accepts only `https` addresses on a host the player already trusts (Modrinth's
+`cdn.modrinth.com` or CurseForge's `edge.forgecdn.net`), with no port and no user info. The store is
+keyed by the hash, so two
 mods taking different parts of one file share it. A file whose size or SHA-512 does not match is
 refused rather than loaded, and a missing file is logged with the mod, hash and path while the mod loads
 without those assets ([Remote asset fetches](../reference/manifest.md#remote-asset-fetches)).

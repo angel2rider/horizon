@@ -8,8 +8,8 @@ pub mod loops;
 pub mod mixin;
 mod wasm;
 pub use assets::{
-    Assets, AssetsFetch, FETCH_HOSTS, FetchConflict, FetchError, FetchLayer, FetchRequirement,
-    MAX_FETCH, MAX_FETCHES, MissingFetch, collect_fetches, missing_fetches,
+    Assets, AssetsFetch, FetchConflict, FetchError, FetchLayer, FetchRequirement, MAX_FETCH,
+    MAX_FETCHES, MissingFetch, collect_fetches, missing_fetches,
 };
 pub use jar::{
     JarConflict, JarInputsError, JarRef, JarRequirement, MissingJar, collect_jar_requirements,
