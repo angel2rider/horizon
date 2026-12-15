@@ -65,10 +65,12 @@ fn changed_versions_show_both_versions_and_their_own_prompt() {
             description(&[gone()]),
             lang::get("horizon.missing_mods.description")
         );
-        // Both kinds at once keep the data-loss wording, with the changed mod listed too.
+        // Both kinds at once say so, and keep the data-loss warning, with the changed mod
+        // listed too.
+        assert_eq!(count(&[gone(), changed()]), "Missing or changed mods: 2");
         assert_eq!(
             description(&[gone(), changed()]),
-            lang::get("horizon.missing_mods.description")
+            lang::get("horizon.missing_mods.mixed_description")
         );
     });
 }

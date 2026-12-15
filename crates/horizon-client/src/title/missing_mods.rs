@@ -23,9 +23,17 @@ fn known(version: &str) -> String {
 /// The same player-facing entry for visible text and narration.
 fn entry(m: &MissingMod) -> String {
     if let Some(current) = &m.current_version {
-        return lang::tr(
+        let label = lang::tr(
             "horizon.missing_mods.changed_entry",
             &[&m.id, &known(&m.saved_version), &known(current)],
+        );
+        // A changed mod can still lose blocks whose namespace nothing registers now.
+        if !m.blocks {
+            return label;
+        }
+        return lang::tr(
+            "horizon.missing_mods.entry_kinds",
+            &[&label, &level_mods::affected_kinds(m)],
         );
     }
     let label = if m.saved_version.is_empty() {
@@ -47,23 +55,28 @@ fn loses_content(mods: &[MissingMod]) -> bool {
     mods.iter().any(|m| m.current_version.is_none())
 }
 
-/// The prompt's description: what opening does to a missing mod's content, or what a changed
-/// version may do.
+/// Whether the list has a mod still loaded, at another version.
+fn has_changed(mods: &[MissingMod]) -> bool {
+    mods.iter().any(|m| m.current_version.is_some())
+}
+
+/// The prompt's description: what opening does to a missing mod's content, what a changed
+/// version may do, or both when the list has each.
 fn description(mods: &[MissingMod]) -> String {
-    lang::get(if loses_content(mods) {
-        "horizon.missing_mods.description"
-    } else {
-        "horizon.missing_mods.changed_description"
+    lang::get(match (loses_content(mods), has_changed(mods)) {
+        (true, true) => "horizon.missing_mods.mixed_description",
+        (true, false) => "horizon.missing_mods.description",
+        (false, _) => "horizon.missing_mods.changed_description",
     })
 }
 
 /// The line above the list, naming what it counts.
 fn count(mods: &[MissingMod]) -> String {
     let count = mods.len();
-    if loses_content(mods) {
-        lang::tr("horizon.missing_mods.count", &[&count])
-    } else {
-        lang::tr("horizon.missing_mods.changed_count", &[&count])
+    match (loses_content(mods), has_changed(mods)) {
+        (true, true) => lang::tr("horizon.missing_mods.mixed_count", &[&count]),
+        (true, false) => lang::tr("horizon.missing_mods.count", &[&count]),
+        (false, _) => lang::tr("horizon.missing_mods.changed_count", &[&count]),
     }
 }
 

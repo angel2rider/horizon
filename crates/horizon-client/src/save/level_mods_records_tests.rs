@@ -162,6 +162,26 @@ fn changed_names_loaded_mods_at_other_versions_with_the_one_now() {
     );
 }
 
+/// A mod loaded at another version whose saved block namespace nothing registers now is one
+/// entry in problems(), keeping both the version change and the lost blocks.
+#[test]
+fn problems_combine_a_changed_version_and_lost_blocks_by_mod() {
+    let saved = root(&[("machines", "1.0.0")], &[], &["machines"]);
+    let loaded = Loaded {
+        code: vec![record("machines", "2.0.0")],
+        content: vec![],
+        namespaces: vec![],
+    };
+    assert_eq!(
+        problems(&saved, &loaded),
+        vec![MissingMod {
+            current_version: Some("2.0.0".into()),
+            blocks: true,
+            ..missing_mod("machines", "1.0.0", false, false, true)
+        }]
+    );
+}
+
 /// A world with neither record (vanilla, or saved before Horizon kept them) has nothing missing,
 /// and one with only the code list is checked on that list alone.
 #[test]

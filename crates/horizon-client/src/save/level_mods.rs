@@ -490,7 +490,19 @@ pub fn changed(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
 /// ones loaded at another version ([changed]), by id.
 pub fn problems(root: &Tag, loaded: &Loaded) -> Vec<MissingMod> {
     let mut problems = missing(root, loaded);
-    problems.extend(changed(root, loaded));
+    for changed in changed(root, loaded) {
+        // A mod can be both loaded at another version and missing a block namespace: one entry
+        // keeps both facts, so the prompt counts it once.
+        match problems.iter_mut().find(|m| m.id == changed.id) {
+            Some(entry) => {
+                entry.current_version = changed.current_version;
+                if entry.saved_version.is_empty() {
+                    entry.saved_version = changed.saved_version;
+                }
+            }
+            None => problems.push(changed),
+        }
+    }
     problems.sort_by(|a, b| a.id.cmp(&b.id));
     problems
 }
