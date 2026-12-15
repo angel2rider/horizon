@@ -202,6 +202,11 @@ def display_range(arg=None):
 # -------------------------------------------------------------------- session
 
 def _alive(pid):
+    if os.name == "nt":
+        # os.kill(pid, 0) would terminate the process on Windows: ask the OS instead.
+        done = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                              capture_output=True, text=True)
+        return str(pid) in done.stdout
     try:
         os.kill(pid, 0)
         return True
@@ -428,7 +433,10 @@ class Session:
                 time.sleep(0.2)
             if _alive(pid):
                 try:
-                    if os.name != "nt" and os.getpgid(pid) == pid:
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/PID", str(pid), "/F", "/T"],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    elif os.getpgid(pid) == pid:
                         os.killpg(pid, signal.SIGKILL)
                     else:
                         os.kill(pid, signal.SIGKILL)
