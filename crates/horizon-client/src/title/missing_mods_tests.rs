@@ -9,9 +9,18 @@ fn gone() -> MissingMod {
     MissingMod {
         id: "gone".into(),
         saved_version: "1.0.0".into(),
+        current_version: None,
         code: true,
         content: false,
         blocks: true,
+    }
+}
+
+/// The same mod still loaded, at another version.
+fn changed() -> MissingMod {
+    MissingMod {
+        current_version: Some("2.0.0".into()),
+        ..gone()
     }
 }
 
@@ -36,6 +45,30 @@ fn entries_preserve_affected_kinds_and_known_or_unknown_versions() {
                 ..gone()
             }),
             "gone, version unknown (content mod)"
+        );
+    });
+}
+
+/// A changed version reads with both versions, and the prompt says mods changed rather than
+/// that they are missing, while a missing one keeps the data-loss wording.
+#[test]
+fn changed_versions_show_both_versions_and_their_own_prompt() {
+    crate::lang::scoped(crate::lang::Language::load(&[], "en_us"), || {
+        assert_eq!(entry(&changed()), "gone, saved with 1.0.0, now 2.0.0");
+        assert_eq!(count(&[changed()]), "Changed mods: 1");
+        assert_eq!(
+            description(&[changed()]),
+            lang::get("horizon.missing_mods.changed_description")
+        );
+        assert_eq!(count(&[gone()]), "Missing mods: 1");
+        assert_eq!(
+            description(&[gone()]),
+            lang::get("horizon.missing_mods.description")
+        );
+        // Both kinds at once keep the data-loss wording, with the changed mod listed too.
+        assert_eq!(
+            description(&[gone(), changed()]),
+            lang::get("horizon.missing_mods.description")
         );
     });
 }
@@ -119,6 +152,28 @@ fn open_without_a_backup_opens_at_once() {
         .unwrap_or_else(|e| e.into_inner());
     let mut f = Fixture::new();
     let (_, dir) = asked(&mut f);
+    assert_eq!(
+        f.click(&lang::get("horizon.missing_mods.open")),
+        Action::Play {
+            folder: "Gone".into()
+        }
+    );
+    assert!(level_mods::is_confirmed(&dir));
+    level_mods::forget_answer();
+}
+
+/// A world saved with the same mods at other versions asks too, and Open Without a Backup
+/// opens it as a missing mod's would.
+#[test]
+fn a_changed_version_asks_and_opens_without_a_backup() {
+    let _answer = level_mods::TEST_ANSWER
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut f = Fixture::new();
+    f.world("Gone", "Gone");
+    let dir = f.title.saves.join("Gone");
+    level_mods::remember_answer(&dir, Vec::new(), Vec::new());
+    f.title.ask_missing_mods("Gone", vec![changed()]);
     assert_eq!(
         f.click(&lang::get("horizon.missing_mods.open")),
         Action::Play {

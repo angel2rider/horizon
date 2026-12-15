@@ -52,9 +52,22 @@ fn missing_mod(id: &str, version: &str, code: bool, content: bool, blocks: bool)
     MissingMod {
         id: id.into(),
         saved_version: version.into(),
+        current_version: None,
         code,
         content,
         blocks,
+    }
+}
+
+/// A saved mod still loaded, at `current` instead of `saved`.
+fn changed_mod(id: &str, saved: &str, current: &str) -> MissingMod {
+    MissingMod {
+        id: id.into(),
+        saved_version: saved.into(),
+        current_version: Some(current.into()),
+        code: true,
+        content: false,
+        blocks: false,
     }
 }
 
@@ -102,6 +115,51 @@ fn missing_names_unloaded_mods_and_unregistered_block_namespaces() {
         ],
     };
     assert!(missing(&saved, &all).is_empty());
+}
+
+/// A mod still loaded at another version is named with the version it has now; one missing is
+/// not repeated there, `minecraft` and an unchanged version are left out, and [`problems`] lists
+/// both kinds by id.
+#[test]
+fn changed_names_loaded_mods_at_other_versions_with_the_one_now() {
+    let saved = root(
+        &[
+            ("minecraft", "26.3"),
+            ("bumped", "1.0.0"),
+            ("same", "1.0.0"),
+            ("gone", "0.1.0"),
+        ],
+        &[("content_bumped", "2.0.0")],
+        &[],
+    );
+    let loaded = Loaded {
+        code: vec![
+            record("bumped", "2.0.0"),
+            record("same", "1.0.0"),
+            record("content_bumped", "1.5.0"),
+        ],
+        content: vec![],
+        namespaces: vec![],
+    };
+    assert_eq!(
+        changed(&saved, &loaded),
+        vec![
+            changed_mod("bumped", "1.0.0", "2.0.0"),
+            MissingMod {
+                code: false,
+                content: true,
+                ..changed_mod("content_bumped", "2.0.0", "1.5.0")
+            },
+        ]
+    );
+    assert!(changed(&Tag::Compound(Default::default()), &loaded).is_empty());
+    assert_eq!(
+        problems(&saved, &loaded)
+            .iter()
+            .map(|m| m.id.as_str())
+            .collect::<Vec<_>>(),
+        ["bumped", "content_bumped", "gone"]
+    );
 }
 
 /// A world with neither record (vanilla, or saved before Horizon kept them) has nothing missing,

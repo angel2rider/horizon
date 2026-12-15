@@ -1,8 +1,9 @@
-//! The question before a world opens that was saved with mods that are not loaded now (arismoko/horizon#3856):
-//! opening it removes their blocks, and what those blocks hold, for good. Don't Open is the
-//! default (and Escape); Back Up and Open opens only once the backup exists; Open Without a
-//! Backup opens at once. The game asks (`Game::open_world`), since a `mod_mismatch` listener may
-//! resolve a mod first; this screen only shows what is left and records the choice.
+//! The question before a world opens that was saved with mods that are not loaded now, or at
+//! other versions (arismoko/horizon#3856): opening it with a mod missing removes its blocks, and
+//! what those blocks hold, for good. Don't Open is the default (and Escape); Back Up and Open
+//! opens only once the backup exists; Open Without a Backup opens at once. The game asks
+//! (`Game::open_world`), since a `mod_mismatch` listener may resolve a mod first; this screen only
+//! shows what is left and records the choice.
 use super::*;
 use crate::save::level_mods::{self, MissingMod};
 
@@ -10,8 +11,23 @@ use crate::save::level_mods::{self, MissingMod};
 #[path = "missing_mods_tests.rs"]
 mod tests;
 
+/// `version`, or what to say when the world or the game didn't know it.
+fn known(version: &str) -> String {
+    if version.is_empty() {
+        lang::get("horizon.missing_mods.unknown_version")
+    } else {
+        version.to_owned()
+    }
+}
+
 /// The same player-facing entry for visible text and narration.
 fn entry(m: &MissingMod) -> String {
+    if let Some(current) = &m.current_version {
+        return lang::tr(
+            "horizon.missing_mods.changed_entry",
+            &[&m.id, &known(&m.saved_version), &known(current)],
+        );
+    }
     let label = if m.saved_version.is_empty() {
         lang::tr("horizon.missing_mods.entry_unknown", &[&m.id])
     } else {
@@ -25,10 +41,36 @@ fn entry(m: &MissingMod) -> String {
     }
 }
 
-/// The prompt's text: what opening does, then each missing mod.
-fn message(missing: &[MissingMod]) -> String {
-    let mut message = lang::get("horizon.missing_mods.description");
-    for m in missing {
+/// Whether the list has a mod that is no longer loaded, whose content opening loses, not only
+/// one saved at another version.
+fn loses_content(mods: &[MissingMod]) -> bool {
+    mods.iter().any(|m| m.current_version.is_none())
+}
+
+/// The prompt's description: what opening does to a missing mod's content, or what a changed
+/// version may do.
+fn description(mods: &[MissingMod]) -> String {
+    lang::get(if loses_content(mods) {
+        "horizon.missing_mods.description"
+    } else {
+        "horizon.missing_mods.changed_description"
+    })
+}
+
+/// The line above the list, naming what it counts.
+fn count(mods: &[MissingMod]) -> String {
+    let count = mods.len();
+    if loses_content(mods) {
+        lang::tr("horizon.missing_mods.count", &[&count])
+    } else {
+        lang::tr("horizon.missing_mods.changed_count", &[&count])
+    }
+}
+
+/// The prompt's text: what opening does, then each mod.
+fn message(mods: &[MissingMod]) -> String {
+    let mut message = description(mods);
+    for m in mods {
         message.push('\n');
         message.push_str(&entry(m));
     }
@@ -36,13 +78,10 @@ fn message(missing: &[MissingMod]) -> String {
 }
 
 /// What the narrator reads for the prompt.
-pub(super) fn screen_info(missing: &[MissingMod]) -> crate::widgets::ScreenInfo {
+pub(super) fn screen_info(mods: &[MissingMod]) -> crate::widgets::ScreenInfo {
     crate::widgets::ScreenInfo::new(
         "missing_mods",
-        crate::widgets::join_for_narration(&[
-            &lang::tr("horizon.missing_mods.count", &[&missing.len()]),
-            &message(missing),
-        ]),
+        crate::widgets::join_for_narration(&[&count(mods), &message(mods)]),
     )
 }
 
@@ -162,7 +201,8 @@ impl Title {
         true
     }
 
-    /// Shows the question for the world in `folder`, whose `missing` mods no listener resolved.
+    /// Shows the question for the world in `folder`, whose saved `missing` mods no listener
+    /// resolved.
     pub fn ask_missing_mods(&mut self, folder: &str, missing: Vec<MissingMod>) {
         let world = list_worlds(&self.saves)
             .into_iter()
@@ -181,14 +221,14 @@ impl Title {
         atlas: &HudAtlas,
         batch: &mut HudBatch,
         (w, h): (f32, f32),
-        missing: &[MissingMod],
+        mods: &[MissingMod],
     ) {
         let width = w - 32.0;
-        let mut lines = wrapped(atlas, &lang::get("horizon.missing_mods.description"), width);
+        let mut lines = wrapped(atlas, &description(mods), width);
         let description_lines = lines.len();
         lines.push(String::new());
-        let mut rows = Vec::with_capacity(missing.len());
-        for m in missing {
+        let mut rows = Vec::with_capacity(mods.len());
+        for m in mods {
             let label = entry(m);
             let start = lines.len();
             lines.extend(wrapped(atlas, &label, width));
@@ -200,13 +240,7 @@ impl Title {
         let mut scroll = self.scroll.get();
         scroll.clamp(top, bottom, lines.len() as f32 * 9.0);
         self.scroll.set(scroll);
-        centered(
-            atlas,
-            batch,
-            &lang::tr("horizon.missing_mods.count", &[&missing.len()]),
-            12.0,
-            rgba(255, 85, 85, 255),
-        );
+        centered(atlas, batch, &count(mods), 12.0, rgba(255, 85, 85, 255));
         for (label, start, count) in rows {
             let y = top + start as f32 * 9.0 - (scroll.amount / 9.0).floor() * 9.0;
             super::flat::row_target(&label, [16.0, y, width, count as f32 * 9.0], top, bottom);
