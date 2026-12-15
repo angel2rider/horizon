@@ -24,7 +24,10 @@
 //! - `registry build|review|check|list`: the registry repository's CI.
 //! - `use-jar <path> [--take <prefix>]...`: list an exact original Java jar as a passive asset/data
 //!   source, optionally layering only the `assets/` and `data/` prefixes it takes.
+//! - `use-assets <path> --url <https://…> [--take <prefix>]...`: list a hash-pinned remote file
+//!   as a content mod's external assets.
 use horizon_mod_package::{Content, Manifest, Package, manifest::MANIFEST};
+mod assets;
 mod bounded;
 mod check;
 mod dev;
@@ -112,6 +115,7 @@ fn main() -> ExitCode {
         Some("fits") => return sdk_cmds::fits(entry, &args[1..]),
         Some("registry") => registry::main(&args[1..]),
         Some("use-jar") => jar::run(&args[1..]),
+        Some("use-assets") => assets::run(&args[1..]),
         Some("internals") => internals::run(&args[1..]),
         Some("update") => {
             flag(&args[1..], "--horizon")
@@ -123,7 +127,7 @@ fn main() -> ExitCode {
                 })
                 .map(|()| println!("Run `cargo horizon-mod check`."))
         }
-        _ => Err("usage: cargo horizon-mod new <path> [--name \"Name\"] [--template content|native|wasm [--horizon <build>]] | update [--horizon <build>] | internals sync [--repo <path>] | internals add <path>… [--kind <kind>] | build [--wasm] | wasm-std <out.wasm> | run [--game <horizon-client>] [-- <game args>] | check [--uses] | check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json] | hooks <text> [--all] | sdk diff <build> <build> | fits [<file.hmod>] [--build <name>]… | registry build|review|check|list | use-jar <path> [--take <prefix>]...".into()),
+        _ => Err("usage: cargo horizon-mod new <path> [--name \"Name\"] [--template content|native|wasm [--horizon <build>]] | update [--horizon <build>] | internals sync [--repo <path>] | internals add <path>… [--kind <kind>] | build [--wasm] | wasm-std <out.wasm> | run [--game <horizon-client>] [-- <game args>] | check [--uses] | check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json] | hooks <text> [--all] | sdk diff <build> <build> | fits [<file.hmod>] [--build <name>]… | registry build|review|check|list | use-jar <path> [--take <prefix>]... | use-assets <path> --url <https://…> [--take <prefix>]...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

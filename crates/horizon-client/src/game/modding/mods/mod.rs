@@ -27,6 +27,7 @@ use std::{
 /// keeping an individual package's refusal attached to that package.
 fn read_contents(
     requests: &[(&Path, &horizon_mod_package::Manifest, Vec<String>)],
+    asset_store: &Path,
 ) -> Vec<Result<horizon_mod_package::Content, String>> {
     use std::sync::atomic::{AtomicUsize, Ordering};
     let next = AtomicUsize::new(0);
@@ -41,8 +42,12 @@ fn read_contents(
                         let Some((path, manifest, declared)) = requests.get(index) else {
                             return done;
                         };
-                        let content =
-                            horizon_mod_package::Content::read_declaring(path, manifest, declared);
+                        let content = horizon_mod_package::Content::read_declaring_with_store(
+                            path,
+                            manifest,
+                            declared,
+                            asset_store,
+                        );
                         if declared.is_empty()
                             && let Ok(content) = &content
                         {
@@ -902,7 +907,8 @@ pub(super) fn content_overlay(
             (source.path, source.manifest, declared)
         })
         .collect();
-    let read = read_contents(&requests);
+    let asset_store = jar_store.with_file_name("assets");
+    let read = read_contents(&requests, &asset_store);
     for (index, content) in order.into_iter().zip(read) {
         let source = &packages[index];
         let m = source.manifest;
@@ -3728,7 +3734,8 @@ mod concurrent_content_tests {
             .iter()
             .map(|(path, package)| (path.as_path(), &package.manifest, Vec::new()))
             .collect();
-        let read = read_contents(&requests);
+        let store = dir.join("assets");
+        let read = read_contents(&requests, &store);
         assert_eq!(read.len(), 12);
         for (i, content) in read.iter().enumerate() {
             if i == 5 {

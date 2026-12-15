@@ -9,8 +9,8 @@
 //! Completeness rule: hard errors are reported only when the tool has a complete offline view of
 //! what the game would load. Ids outside the mod's owned namespaces are skipped; own-id checks
 //! are skipped for code mods (`[native]` / `[wasm]`); file-existence checks are skipped when
-//! `[[jar]]` layers are declared; and recipe id errors become warnings when `recipe_filter/` files
-//! are present.
+//! `[[jar]]` layers or `[[assets.fetch]]` files are declared; and recipe id errors become warnings
+//! when `recipe_filter/` files are present.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -115,7 +115,7 @@ pub fn check(content: &Content, manifest: &Manifest) -> Result<Report, String> {
     let owned: Vec<String> = manifest.owned_namespaces().map(str::to_owned).collect();
     let is_code_mod = manifest.native.is_some() || manifest.wasm.is_some();
     let check_own_ids = !is_code_mod;
-    let check_files = manifest.jar.is_empty();
+    let check_files = manifest.jar.is_empty() && manifest.assets.fetch.is_empty();
 
     let file_set: BTreeSet<&str> = content.files.iter().map(String::as_str).collect();
     let has_recipe_filters = content.files.iter().any(|f| {

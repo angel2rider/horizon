@@ -267,6 +267,12 @@ How the game loads them, without touching vanilla's path:
   structure mods all ship files under `yungsapi`, the namespace of YUNG's API, whose own jar isn't
   carried) is left to none of them, and its files stay outside. The launcher applies the game's
   rule before it starts a pack (`pipeline::loadable`) and lists what it left off.
+- **Assets by hash.** A mod can take some of its assets from a remote file pinned by SHA-512
+  (`[[assets.fetch]]`) instead of shipping them: Create's code is MIT but its textures, models and
+  sounds are not, so a port ships the code and takes those from the original download on the
+  player's machine. The file lives in `<game home>/assets/<sha512>`, never in the `.hmod`; a missing
+  or mismatched file is logged and left out
+  ([manifest reference](modding/src/reference/manifest.md#remote-asset-fetches)).
 - Generated tables are built on the first start with a set of mods and kept for later starts. A stamp
   (`horizon-mod-content.stamp`) hashes the game executable, the base tables and every mod file's
   size and mtime. Adding, removing or editing a mod, or a new build of Horizon, rebuilds it. For

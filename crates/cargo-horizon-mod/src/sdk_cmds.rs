@@ -550,7 +550,13 @@ pub(crate) fn check_mod(entry: ChildEntry, args: &[String]) -> Result<(), String
         eprintln!("warning: {warning}");
     }
     let cargo_toml = files.remove("Cargo.toml");
-    let content = horizon_mod_package::Content::read(root, &package.manifest)?;
+    let store = crate::assets::default_asset_store();
+    let content = horizon_mod_package::Content::read_declaring_with_store(
+        root,
+        &package.manifest,
+        &[],
+        &store,
+    )?;
     let report = horizon_mod_package::content::references::check(&content, &package.manifest)?;
     let warnings = report.format_warnings();
     if !warnings.is_empty() {

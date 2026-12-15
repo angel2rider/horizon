@@ -45,7 +45,7 @@ cargo horizon-mod check target/horizon-mod/my_mod.hmod   # the registry's checks
   blockstate (unless `render_shape` is `"INVISIBLE"`), and unreadable JSON. Missing local loot tables,
   `en_us.json` names, item definitions, and registry content declared with `side = "client"` are reported as
   warnings. Own-id checks are skipped for code mods (which can declare ids in code), and file-existence checks
-  are skipped when `[[jar]]` layers are declared.
+  are skipped when `[[jar]]` layers or `[[assets.fetch]]` files are declared.
 - `run` builds, then starts `horizon-client` (on `PATH`, or `--game PATH`, or `HORIZON_CLIENT`) with
   `--dev-mod target/horizon-mod/<id>.hmod`, always on. Arguments after `--` go to the game. The game reads content once
   at start, so rebuild and run again after an edit.
@@ -56,6 +56,9 @@ cargo horizon-mod check target/horizon-mod/my_mod.hmod   # the registry's checks
 - `use-jar <path> [--take <prefix>]...` records an original Java jar as an external asset/data source (staging its
   bytes in `<game home>/jars/<sha512>.jar` outside the mod project), optionally layering only the prefixes it takes
   ([Java jars as external assets](#java-jars-as-external-assets)).
+- `use-assets <path> --url <https://…> [--take <prefix>]...` records a hash-pinned remote file as a content
+  mod's external assets (staging its bytes in `<game home>/assets/<sha512>` outside the mod project), taking
+  only the prefixes it names ([Remote assets by hash](#remote-assets-by-hash)).
 
 ## Declare content in code
 
@@ -180,6 +183,29 @@ any custom `--home` passed to the game. Its `assets/` and `data/` are passive pa
 files; a player-local runtime cache is not part of the mod package. Do not copy a jar or its extracted files into the
 mod's source or `.hmod`.
 A jar reference supplies assets and data, not the original Java behavior: port that behavior through the mod API.
+
+### Remote assets by hash
+
+Some mods license their code and their assets differently: a port may reuse the code but not ship the
+textures, models and sounds. A content mod can name the original file by its SHA-512 and size and take
+only the asset paths it needs, without copying any of it into the project or the `.hmod`:
+
+```sh
+cargo horizon-mod use-assets /path/to/original.jar --url https://cdn.modrinth.com/data/…/original.jar --take assets/original_mod
+```
+
+The command hashes the file, appends an `[[assets.fetch]]` entry (`url`, `sha512`, `size` and `take`) to
+`horizon-mod.toml`, and stages the verified bytes in `<game home>/assets/<sha512>` (`$HORIZON_HOME/assets`
+when set), the content-addressed store beside the jar store. `--url` is required, and each `--take` is
+checked as the manifest's `take` is and against the archive: an entry that matches no file in it is
+refused. Only `assets/` prefixes are taken, and every taken file must stay in one of the mod's own
+namespaces. A file already listed is an error; edit its entry instead.
+
+The address must be `https` on a host the player already trusts (Modrinth's `cdn.modrinth.com` or
+CurseForge's `edge.forgecdn.net`), with no port and no user info. The store is keyed by the hash, so two
+mods taking different parts of one file share it. A file whose size or SHA-512 does not match is
+refused rather than loaded, and a missing file is logged with the mod, hash and path while the mod loads
+without those assets ([Remote asset fetches](../reference/manifest.md#remote-asset-fetches)).
 
 ### Content mods (API 0.2)
 

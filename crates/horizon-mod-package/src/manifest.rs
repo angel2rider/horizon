@@ -2,10 +2,15 @@
 //!
 //! Raw injection schema adapted from horizon-mixins (Copyright (c) 2026 levzzz),
 //! MIT licensed; see `HORIZON_MIXINS_LICENSE` and `THIRD_PARTY_NOTICES.md`.
+mod assets;
 mod jar;
 pub mod loops;
 pub mod mixin;
 mod wasm;
+pub use assets::{
+    Assets, AssetsFetch, FETCH_HOSTS, FetchConflict, FetchError, FetchLayer, FetchRequirement,
+    MAX_FETCH, MAX_FETCHES, MissingFetch, collect_fetches, missing_fetches,
+};
 pub use jar::{
     JarConflict, JarInputsError, JarRef, JarRequirement, MissingJar, collect_jar_requirements,
     jar_requirements_for, missing_jars,
@@ -101,6 +106,10 @@ pub struct Manifest {
     /// Original Java jars, layered in list order below this mod's own files.
     #[serde(default)]
     pub jar: Vec<JarRef>,
+    /// Assets taken from remote files pinned by hash (`[[assets.fetch]]`), layered below
+    /// this mod's own files and above its jars.
+    #[serde(default)]
+    pub assets: Assets,
     /// Exact build pins and support modules for a code mod.
     pub native: Option<Native>,
     /// A wasm mod's `mod.wasm`, its toolchain and what it was linked against.
@@ -724,6 +733,7 @@ impl Manifest {
                 return Err(format!("{MANIFEST}: namespace {ns} is listed twice"));
             }
         }
+        m.assets.check()?;
         Ok(m)
     }
     /// The namespaces the mod's content owns: its id, then `namespaces`.

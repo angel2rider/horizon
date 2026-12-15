@@ -3611,8 +3611,10 @@ struct ModLayer<'a> {
 impl<'a> ModLayer<'a> {
     fn new(id: String, source: crate::packs::Source, jar: Option<&'a JarRef>) -> Result<Self> {
         let mut source = source.open()?;
-        if let Some(jar) = jar.filter(|jar| jar.take().is_some()) {
-            source = taken(&id, source, jar);
+        if let Some(jar) = jar
+            && let Some(take) = jar.take()
+        {
+            source = taken(&id, source, take);
         }
         let data = crate::datapack::DataPack::from_source(id.clone(), source.clone());
         Ok(Self {
@@ -3623,29 +3625,46 @@ impl<'a> ModLayer<'a> {
     }
 }
 
-/// A jar's view holding only the files its `take` keeps, so its asset pack and its data
+/// A fetched file's view, holding only the asset prefixes its manifest entry takes.
+fn fetched_layer(
+    id: &str,
+    layer: &horizon_mod_package::manifest::FetchLayer,
+) -> Result<ModLayer<'static>> {
+    let source = crate::packs::Source::Zip(layer.path().to_owned()).open()?;
+    let source = taken(id, source, layer.take());
+    let data = crate::datapack::DataPack::from_source(id.to_owned(), source.clone());
+    Ok(ModLayer {
+        assets: crate::packs::Pack::mod_layer(id.to_owned(), crate::packs::Source::Opened(source)),
+        data,
+        jar: None,
+    })
+}
+
+/// A layer's view holding only the files its `take` keeps, so its asset pack and its data
 /// pack never see the rest. An entry that keeps nothing is logged, not refused: the
-/// jar's hash pins its files, and `cargo horizon-mod use-jar --take` already checked them.
+/// file's hash pins its files, and the tool that staged it already checked them.
 fn taken(
     layer: &str,
     source: horizon_assets::resource_source::ResourceSource,
-    jar: &JarRef,
+    take: &[String],
 ) -> horizon_assets::resource_source::ResourceSource {
     use horizon_assets::resource_source::{Resource, ResourceSource};
+    let within = |entry: &str, name: &str| {
+        name.strip_prefix(entry)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
     let names = source.list("");
-    for entry in jar.take().unwrap_or_default() {
-        let within = |name: &String| {
-            name.strip_prefix(entry.as_str())
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
-        };
-        if !names.iter().any(within) {
-            log::warn!("Horizon: mod layer {layer}: take entry {entry} matches no file in the jar");
+    for entry in take {
+        if !names.iter().any(|name| within(entry, name)) {
+            log::warn!(
+                "Horizon: mod layer {layer}: take entry {entry} matches no file in the layer"
+            );
         }
     }
     ResourceSource::indexed(
         names
             .into_iter()
-            .filter(|name| jar.takes(name))
+            .filter(|name| take.iter().any(|entry| within(entry, name.as_str())))
             .map(|name| (name.clone(), Resource::file(source.clone(), name)))
             .collect(),
     )
@@ -3672,6 +3691,14 @@ fn load_layers<'a>(jar_store: &Path, mods: &'a [ContentMod]) -> Result<Vec<ModLa
                 crate::packs::Source::Zip(jar.cache_path(jar_store)),
                 Some(jar),
             )?);
+        }
+        for layer in m.content.fetched() {
+            match fetched_layer(&m.id, layer) {
+                Ok(layer) => layers.push(layer),
+                Err(error) => {
+                    log::warn!("Horizon: mod {}: fetched assets not loaded: {error}", m.id)
+                }
+            }
         }
         if !m.content.files.is_empty() {
             let source = m.content.source().to_owned();
@@ -3967,6 +3994,9 @@ fn stamp(
         parts.push(format!("jars {}", serde_json::to_string(&m.jars)?));
         for jar in &m.jars {
             parts.push(meta(&jar.cache_path(jar_store)).unwrap_or_else(|_| "not cached".into()));
+        }
+        for layer in m.content.fetched() {
+            parts.push(meta(layer.path()).unwrap_or_else(|_| "not cached".into()));
         }
         // What it declares, so blocks and items from code count too.
         parts.push(format!(

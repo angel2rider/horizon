@@ -1211,6 +1211,9 @@ pub struct Content {
     pub vanilla_shapes: Vec<VanillaBlockShapes>,
     /// The namespaces it owns: the mod id, then the manifest's `namespaces`.
     pub namespaces: Vec<String>,
+    /// The hash-pinned files whose assets this mod takes (`[[assets.fetch]]`), in manifest
+    /// order, each resolved from the asset store.
+    fetched: Vec<crate::manifest::FetchLayer>,
 }
 
 /// Reads a mod's content files ([`Content::reader`]).
@@ -1284,6 +1287,33 @@ impl Content {
         manifest: &Manifest,
         declared: &[String],
     ) -> Result<Content, String> {
+        Self::read_inner(path, manifest, declared, None)
+    }
+    /// [`Content::read_declaring`] with the content-addressed asset store: the files
+    /// `[[assets.fetch]]` names are taken from it. A missing or mismatched file is logged and
+    /// left out, so the mod loads without those assets; a mod without fetches reads exactly as
+    /// before.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn read_declaring_with_store(
+        path: &Path,
+        manifest: &Manifest,
+        declared: &[String],
+        store: &Path,
+    ) -> Result<Content, String> {
+        Self::read_inner(path, manifest, declared, Some(store))
+    }
+    fn read_inner(
+        path: &Path,
+        manifest: &Manifest,
+        declared: &[String],
+        store: Option<&Path>,
+    ) -> Result<Content, String> {
+        if store.is_none() && !manifest.assets.fetch.is_empty() {
+            return Err(format!(
+                "{}: [[assets.fetch]] needs the asset store; read the mod with Content::read_declaring_with_store",
+                manifest.id
+            ));
+        }
         let (source, sized) = if path.is_dir() {
             (Source::Dir(path.to_owned()), folder_files(path)?)
         } else {
@@ -1332,6 +1362,7 @@ impl Content {
         let mut content = Content {
             source,
             files,
+            fetched: Vec::new(),
             blocks: Vec::new(),
             block_files: BTreeMap::new(),
             items: Vec::new(),
@@ -1345,6 +1376,18 @@ impl Content {
             namespaces: manifest.owned_namespaces().map(str::to_owned).collect(),
         };
         content.check(manifest, declared)?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(store) = store {
+            for fetch in &manifest.assets.fetch {
+                match fetch.resolve(store, manifest) {
+                    Ok(layer) => content.fetched.push(layer),
+                    Err(error) => log::warn!(
+                        "Horizon: mod {}: fetched assets not loaded: {error}",
+                        manifest.id
+                    ),
+                }
+            }
+        }
         Ok(content)
     }
 
@@ -1354,6 +1397,7 @@ impl Content {
         Content {
             source: Source::Code,
             files: Vec::new(),
+            fetched: Vec::new(),
             blocks: Vec::new(),
             block_files: BTreeMap::new(),
             items: Vec::new(),
@@ -1467,6 +1511,12 @@ impl Content {
     /// No files: a mod with code only.
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
+    }
+
+    /// The hash-pinned files whose assets this mod takes (`[[assets.fetch]]`), in manifest
+    /// order. Empty for a mod without fetches.
+    pub fn fetched(&self) -> &[crate::manifest::FetchLayer] {
+        &self.fetched
     }
 
     /// The refusal of a `side = "server"` package whose files declare registry content

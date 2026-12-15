@@ -321,6 +321,53 @@ or to a port is refused before it is contacted. The game itself never downloads,
 that cannot be fetched stays missing: the refusal above names it, the content mod owning it is refused, and the
 game goes on without it with the reason in its Mods screen panel.
 
+## Remote asset fetches
+
+A content mod can take some of its assets from a remote file pinned by SHA-512 instead of
+shipping them. Mods often license their code and their assets differently: a port may reuse the
+code but not distribute the textures, models and sounds. The file stays on the player's machine
+in a content-addressed store, never in the `.hmod`.
+
+```toml
+[[assets.fetch]]
+url = "https://cdn.modrinth.com/data/…/create-6.0.10.jar"
+sha512 = "…"
+size = 19432123
+take = ["assets/create"]
+```
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `url` | string | Where the file is downloaded from |
+| `sha512` | string | The exact file's SHA-512, 128 lowercase hex characters |
+| `size` | integer | The exact file's size in bytes |
+| `take` | array of strings | The `assets/<namespace>` path prefixes taken from it |
+
+**The address.** `url` is `https` with no port and no user info, on a host the player already
+trusts: `cdn.modrinth.com` (Modrinth's CDN) or `edge.forgecdn.net` (CurseForge's). A manifest
+naming any other host is refused, so a mod cannot point the game anywhere.
+
+**The store.** The file lives once in `<game home>/assets/<sha512>`
+(`$HORIZON_HOME/assets` when set), beside the jar store, shared by every mod that names the
+same hash. [`cargo horizon-mod use-assets`](../how-to/content-mods.md#remote-assets-by-hash)
+stages a file there. A file whose size or SHA-512 does not match its entry is refused, never
+read as assets. A file that is missing, or cannot be read, is logged with its mod, hash and
+path, and that entry is left out: the mod loads without those assets.
+
+**Taking part of the file.** `take` has one or more entries, each `assets/<namespace>` or
+deeper, down to a single file. Entries are plain path prefixes compared whole segment by whole
+segment and case sensitively (`assets/create` keeps `assets/create/lang/en_us.json`, not
+`assets/create_extra/`): a leading, trailing or doubled `/`, a `.` or `..` segment, `\`, a
+glob character, a repeated entry or one another entry covers refuses the manifest. Only
+`assets/` is taken: `[[jar]]` layers `data/`. Every taken file is checked as the mod's own
+content: a plain asset path in one of the mod's namespaces, under the content size limits.
+
+**Pack order and limits.** Assets use vanilla, then each mod's `[[jar]]` layers, then its
+fetched files, then the mod's own files, later mods above earlier ones. One file is at most
+512 MiB, and a manifest lists at most 64 entries; listing one hash twice is refused (combine
+the take lists). Fetched bytes are not part of the package's content count; what they
+contribute is checked when they are read.
+
 ## Source paths
 
 A code package contains root `Cargo.toml`, optional `Cargo.lock` and `build.rs`, `.rs` and `.toml` files under `src/`,
