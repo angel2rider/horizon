@@ -345,3 +345,14 @@ horizon_client::game::persist::save_index::SaveIndex::boats  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::carts  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::mounted  kind=field  #24543
 horizon_client::game::persist::save_index::SaveIndex::is_mounted  kind=method  #24543
+# The PvP HUD widgets' model moved out of horizon-client-render into horizon-pvp-hud (#15381).
+horizon_client_render::pvp_hud::Clicks  #15381
+horizon_client_render::pvp_hud::Combo  #15381
+horizon_client_render::pvp_hud::Icon  #15381
+horizon_client_render::pvp_hud::Layout  #15381
+horizon_client_render::pvp_hud::Line  #15381
+horizon_client_render::pvp_hud::Place  #15381
+horizon_client_render::pvp_hud::Reach  #15381
+horizon_client_render::pvp_hud::Speed  #15381
+horizon_client_render::pvp_hud::Widget  #15381
+horizon_client_render::pvp_hud::WidgetId  #15381
