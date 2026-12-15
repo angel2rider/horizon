@@ -53,7 +53,7 @@ pub fn startup_file(shell: &str, home: &Path) -> PathBuf {
 pub fn startup_files(home: &Path) -> Vec<PathBuf> {
     ["/bin/zsh", "/bin/bash", "fish", "sh"]
         .iter()
-        .map(|shell| startup_file(*shell, home))
+        .map(|shell| startup_file(shell, home))
         .collect()
 }
 
