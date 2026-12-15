@@ -4562,6 +4562,9 @@ mod wanted_item_target_tests {
             mem_ref(&m).and_then(|mm| mm.nearest_wanted_item.value()),
             Some([1.0, 0.0, 0.0])
         );
+        // ...and the same memory is targeted again once the flag is back on.
+        m.extra.pick_up_loot = true;
+        assert_eq!(wanted_item_target(&m), Some([1.0, 0.0, 0.0]));
     }
 }
 /// What other villagers see of this one's brain.
