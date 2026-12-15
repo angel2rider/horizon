@@ -722,7 +722,7 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
     let day = |p: &index::Project, newest: bool| {
         let days = index
             .group_of(p)
-            .iter()
+            .into_iter()
             .flat_map(|m| m.versions.iter().map(|v| v.published.as_str()));
         if newest { days.min() } else { days.max() }
             .unwrap_or("")

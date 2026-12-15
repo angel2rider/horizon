@@ -55,7 +55,9 @@ fn companion_packages_group_under_their_primary() {
     let glow = index.projects.iter_mut().find(|p| p.id == "glow").unwrap();
     glow.companion_of = Some("coords_hud".into());
     index.check().unwrap();
-    let ids = |ps: &[&Project]| ps.iter().map(|p| p.id.as_str()).collect::<Vec<_>>();
+    fn ids<'a>(ps: &[&'a Project]) -> Vec<&'a str> {
+        ps.iter().map(|p| p.id.as_str()).collect()
+    }
     let hud = index.project("coords_hud").unwrap();
     assert_eq!(ids(&index.group_of(hud)), ["coords_hud", "glow"]);
     assert_eq!(ids(&index.companions_of("coords_hud")), ["glow"]);
@@ -78,7 +80,7 @@ fn companion_packages_group_under_their_primary() {
         edit(&mut index);
         index.check().unwrap_err()
     };
-    let set = |id: &str, primary: &str| {
+    fn set<'a>(id: &'a str, primary: &'a str) -> impl Fn(&mut Index) + 'a {
         move |i: &mut Index| {
             i.projects
                 .iter_mut()
@@ -86,7 +88,7 @@ fn companion_packages_group_under_their_primary() {
                 .unwrap()
                 .companion_of = Some(primary.to_string());
         }
-    };
+    }
     let e = broken(&set("glow", "glow"));
     assert!(e.contains("its own id"), "{e}");
     let e = broken(&set("glow", "missing"));
