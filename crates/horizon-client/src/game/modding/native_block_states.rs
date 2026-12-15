@@ -212,6 +212,60 @@ impl Game<'_> {
     pub(super) fn block_state_string(&self, state: BlockStateId) -> Option<String> {
         self.pack.assets.registry.state(state).map(serialize)
     }
+    /// The NBT a state is saved as (`NbtUtils.writeBlockState`): `Name`, and `Properties`
+    /// for a state with properties. None for an id no state has.
+    pub(super) fn block_state_nbt(
+        &self,
+        state: BlockStateId,
+    ) -> Option<horizon_core::nbt::Compound> {
+        use horizon_core::nbt::Tag;
+        let state = self.pack.assets.registry.state(state)?;
+        let mut nbt = horizon_core::nbt::Compound::new();
+        nbt.insert("Name".into(), Tag::String(state.name.as_str().into()));
+        if !state.properties.is_empty() {
+            nbt.insert(
+                "Properties".into(),
+                Tag::Compound(
+                    state
+                        .properties
+                        .iter()
+                        .map(|(key, value)| {
+                            (key.as_str().into(), Tag::String(value.as_str().into()))
+                        })
+                        .collect(),
+                ),
+            );
+        }
+        Some(nbt)
+    }
+    /// The state saved block state NBT names (`NbtUtils.readBlockState`), read tolerantly as
+    /// the registry reads a saved palette entry: `Name` with `Properties`, or `id` with
+    /// `properties`. None without a block name or for an unknown block.
+    pub(super) fn block_state_from_nbt(
+        &self,
+        nbt: &horizon_core::nbt::Compound,
+    ) -> Option<BlockStateId> {
+        use horizon_core::nbt::Tag;
+        let (name, properties) = match compound_field(nbt, "Name") {
+            Some(Tag::String(name)) => {
+                (name.to_string_lossy(), string_properties(nbt, "Properties"))
+            }
+            _ => match compound_field(nbt, "id") {
+                Some(Tag::String(name)) => {
+                    (name.to_string_lossy(), string_properties(nbt, "properties"))
+                }
+                _ => return None,
+            },
+        };
+        let properties: Vec<(&str, &str)> = properties
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect();
+        self.pack
+            .assets
+            .registry
+            .tolerant_state_id(&name, &properties)
+    }
     /// The default state of `block` (`minecraft:oak_stairs`, or `oak_stairs`):
     /// `Block.defaultBlockState`, the one a block takes when nothing else
     /// says. None for an unknown block.
@@ -430,6 +484,32 @@ pub(super) fn serialize(state: &BlockState) -> String {
     format!("{}[{}]", state.name, properties.join(","))
 }
 
+/// The `key` field of a compound: `Compound.get(key)`, without the temporary key a
+/// `BTreeMap` lookup would otherwise need.
+fn compound_field<'a>(
+    nbt: &'a horizon_core::nbt::Compound,
+    key: &str,
+) -> Option<&'a horizon_core::nbt::Tag> {
+    nbt.get(&horizon_core::nbt::JavaString::from(key))
+}
+
+/// The string-valued entries of a compound field, lossily decoded: a missing or non-compound
+/// field reads as no entries, and a non-string value is skipped (an invalid value for its
+/// property).
+fn string_properties(nbt: &horizon_core::nbt::Compound, key: &str) -> Vec<(String, String)> {
+    use horizon_core::nbt::Tag;
+    match compound_field(nbt, key) {
+        Some(Tag::Compound(map)) => map
+            .iter()
+            .filter_map(|(k, v)| match v {
+                Tag::String(v) => Some((k.to_string_lossy(), v.to_string_lossy())),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// `Util.makeDescriptionId`: `<kind>.<namespace>.<path>`, `/` in the path as `.`.
 fn description_id(kind: &str, id: &str) -> Option<String> {
     let (namespace, path) = id.split_once(':')?;
@@ -462,6 +542,76 @@ mod tests {
             BlockRegistry::from_facts_json(&facts[..]).unwrap(),
         ));
         (block_registries(registry), registry)
+    }
+
+    /// A state's saved NBT round-trips, in the `Name`/`Properties` form and the modern
+    /// `id`/`properties` one, and reads tolerantly as vanilla's reader does.
+    #[test]
+    #[ignore = "daily"]
+    fn block_states_round_trip_through_nbt() {
+        use horizon_core::nbt::{Compound, JavaString, Tag, parse_snbt};
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let air = game.block_state_id("minecraft:air").unwrap();
+            let stair = game
+                .block_state_id("minecraft:oak_stairs[facing=east,half=top]")
+                .unwrap();
+            let sign = game
+                .block_state_id("minecraft:oak_sign[rotation=9]")
+                .unwrap();
+            for state in [air, stair, sign] {
+                let nbt = game.block_state_nbt(state).unwrap();
+                assert_eq!(game.block_state_from_nbt(&nbt), Some(state));
+            }
+            let nbt = game.block_state_nbt(stair).unwrap();
+            assert_eq!(
+                nbt.get(&JavaString::from("Name")),
+                Some(&Tag::String("minecraft:oak_stairs".into()))
+            );
+            let properties = match nbt.get(&JavaString::from("Properties")) {
+                Some(Tag::Compound(properties)) => properties.clone(),
+                other => panic!("expected properties, got {other:?}"),
+            };
+            assert_eq!(
+                properties.get(&JavaString::from("facing")),
+                Some(&Tag::String("east".into()))
+            );
+            assert!(
+                game.block_state_nbt(air)
+                    .unwrap()
+                    .get(&JavaString::from("Properties"))
+                    .is_none(),
+                "air has no properties"
+            );
+            // The palette form chunks save ({id, properties}) reads to the same state.
+            let mut modern = Compound::new();
+            modern.insert("id".into(), Tag::String("minecraft:oak_stairs".into()));
+            modern.insert("properties".into(), Tag::Compound(properties));
+            assert_eq!(game.block_state_from_nbt(&modern), Some(stair));
+            // Tolerant: an unknown property is ignored and an invalid value keeps its default.
+            let (tolerant, _) = parse_snbt(
+                "{Name: \"minecraft:oak_stairs\", Properties: {facing: \"sideways\", nope: \"1\"}}",
+            )
+            .unwrap();
+            let Tag::Compound(tolerant) = tolerant else {
+                panic!("expected a compound")
+            };
+            let read = game.block_state_from_nbt(&tolerant).unwrap();
+            assert_eq!(
+                game.block_state_string(read),
+                game.block_state_string(game.block_state_id("minecraft:oak_stairs").unwrap())
+            );
+            // No block name, or an unknown block: None.
+            for text in [
+                "{Properties: {facing: \"east\"}}",
+                "{Name: \"minecraft:not_a_block\"}",
+            ] {
+                let (tag, _) = parse_snbt(text).unwrap();
+                let Tag::Compound(tag) = tag else {
+                    panic!("expected a compound")
+                };
+                assert_eq!(game.block_state_from_nbt(&tag), None, "{text}");
+            }
+        });
     }
 
     #[test]
