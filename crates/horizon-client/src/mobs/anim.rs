@@ -1768,7 +1768,7 @@ mod flight_pose_tests {
             humanoid(&mut p, &state, &h);
             p
         };
-        let vanilla = crouched(false);
+        let mut vanilla = crouched(false);
         assert_eq!(vanilla.get("body")[3], 0.5);
         assert_eq!(vanilla.get("body")[1], 3.2);
         assert_eq!(vanilla.get("head")[1], 4.2);
@@ -1776,7 +1776,7 @@ mod flight_pose_tests {
         assert_eq!(vanilla.get("right_arm")[3], 0.4);
         assert_eq!(vanilla.get("right_leg")[1], 0.0);
         assert_eq!(vanilla.get("right_leg")[2], 4.0);
-        let legacy = crouched(true);
+        let mut legacy = crouched(true);
         assert_eq!(legacy.get("body")[3], 0.5);
         assert_eq!(legacy.get("body")[1], 0.0);
         assert_eq!(legacy.get("head")[1], 1.0);
