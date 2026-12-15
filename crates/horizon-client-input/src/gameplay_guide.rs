@@ -565,18 +565,21 @@ fn place(
         .collect()
 }
 
+/// Facts of a player standing on plain ground with a usable main hand, shared by the guide's test modules.
+#[cfg(test)]
+fn walking() -> Facts {
+    Facts {
+        on_ground: true,
+        can_sprint: true,
+        main_hand_item: true,
+        ..Facts::default()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn walking() -> Facts {
-        Facts {
-            on_ground: true,
-            can_sprint: true,
-            main_hand_item: true,
-            ..Facts::default()
-        }
-    }
     fn on_block(f: Facts, breakable: bool, takes: Option<Verb>) -> Facts {
         Facts {
             target: Target::Block { breakable, takes },
