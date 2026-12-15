@@ -1851,15 +1851,39 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
         static COPIES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let n = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let partial = to.with_file_name(format!(".{version}.partial-{}-{n}", std::process::id()));
+        let lock = partial.with_file_name(format!(
+            "{}.lock",
+            partial.file_name().unwrap_or_default().to_string_lossy()
+        ));
         let _ = fs::remove_dir_all(&partial);
+        let _ = fs::remove_file(&lock);
+        // Held for the copy's lifetime, so a sweep tells this copy from a killed one by its
+        // lock, not by its pid (which another process may reuse).
+        let held = fs::File::create(&lock)
+            .and_then(|file| {
+                file.lock()?;
+                Ok(file)
+            })
+            .ok();
         // Removed however this copy ends, a panic included: a failed copy never stays behind.
-        struct RemoveOnDrop(PathBuf);
+        struct RemoveOnDrop {
+            partial: PathBuf,
+            lock: PathBuf,
+            held: Option<fs::File>,
+        }
         impl Drop for RemoveOnDrop {
             fn drop(&mut self) {
-                let _ = fs::remove_dir_all(&self.0);
+                // Closed first: Windows refuses to remove a file still open.
+                self.held.take();
+                let _ = fs::remove_dir_all(&self.partial);
+                let _ = fs::remove_file(&self.lock);
             }
         }
-        let _staged = RemoveOnDrop(partial.clone());
+        let _staged = RemoveOnDrop {
+            partial: partial.clone(),
+            lock,
+            held,
+        };
         // Without the data file: it names its own root, so the copy could not use it.
         let data_file = from.join(prepared_files::FILE_NAME);
         let copied = copy_dir_except(&from, &partial, Some(&data_file)).and_then(|_| {
@@ -1885,23 +1909,29 @@ fn sweep_copy_partials(parent: &Path, version: &str, alive: impl Fn(u32) -> bool
     let prefix = format!(".{version}.partial-");
     let mut running = false;
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let Some(rest) = name
-            .to_string_lossy()
-            .strip_prefix(&prefix)
-            .map(str::to_owned)
-        else {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(rest) = name.strip_prefix(&prefix).map(str::to_owned) else {
             continue;
         };
-        let pid = rest
-            .split('-')
-            .next()
-            .and_then(|pid| pid.parse::<u32>().ok());
-        match pid {
-            Some(pid) if alive(pid) => running = true,
-            _ => {
-                let _ = fs::remove_dir_all(entry.path());
-            }
+        if rest.ends_with(".lock") {
+            continue;
+        }
+        // A copy holds its lock file while it runs; a killed copy's is free. One from an older
+        // launcher has none, and its pid is all there is to go on.
+        let lock = entry.path().with_file_name(format!("{name}.lock"));
+        let copying = match fs::File::open(&lock) {
+            Ok(file) => file.try_lock().is_err(),
+            Err(_) => rest
+                .split('-')
+                .next()
+                .and_then(|pid| pid.parse::<u32>().ok())
+                .is_some_and(&alive),
+        };
+        if copying {
+            running = true;
+        } else {
+            let _ = fs::remove_dir_all(entry.path());
+            let _ = fs::remove_file(&lock);
         }
     }
     running
@@ -8761,6 +8791,13 @@ pub fn {f}("
         for tag in ["v1", "native-test"] {
             write(tag, COMPLETE, "");
             write(tag, "research-lock.json", &lock.to_string());
+            // A donor the preparer sources match, or it is rejected for another reason and the
+            // test can't tell the native guard from that.
+            write(
+                tag,
+                "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java",
+                "",
+            );
         }
         write(
             "v1",
@@ -8781,6 +8818,57 @@ pub fn {f}("
         assert!(resources_at(&versions.join("v1"))
             .join("worldgen/biomes.json")
             .is_file());
+        // The control: the same donor is compatible with an ordinary version, so the None above
+        // is the native guard, not a rejected donor.
+        write("ordinary", COMPLETE, "");
+        write("ordinary", "research-lock.json", &lock.to_string());
+        write(
+            "ordinary",
+            "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java",
+            "",
+        );
+        assert_eq!(reuse_prepared(&versions, "ordinary"), Some("v1".into()));
+        assert!(resources_at(&versions.join("ordinary"))
+            .join("worldgen/biomes.json")
+            .is_file());
+        let _ = fs::remove_dir_all(&versions);
+    }
+
+    #[test]
+    fn a_recycled_pid_does_not_block_resource_reuse() {
+        let versions = std::env::temp_dir().join(format!(
+            "horizon-launcher-copy-lock-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&versions);
+        let parent = versions.join("v2/.local/horizon-client");
+        fs::create_dir_all(&parent).unwrap();
+        let lock_of = |partial: &Path| {
+            partial.with_file_name(format!(
+                "{}.lock",
+                partial.file_name().unwrap().to_string_lossy()
+            ))
+        };
+        // A killed copy leaves its folder behind, and a live process may have reused its pid.
+        let stale = parent.join(format!(".26.3.partial-{}-0", std::process::id()));
+        fs::create_dir_all(&stale).unwrap();
+        fs::write(stale.join("half"), b"half").unwrap();
+        // Its lock is free, so it is not a running copy: swept despite the live pid.
+        fs::File::create(lock_of(&stale)).unwrap();
+        assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(!stale.exists());
+        assert!(!lock_of(&stale).exists());
+        // A copy that is really running holds its lock.
+        let running = parent.join(format!(".26.3.partial-{}-1", std::process::id()));
+        fs::create_dir_all(&running).unwrap();
+        let lock = fs::File::create(lock_of(&running)).unwrap();
+        lock.try_lock().unwrap();
+        assert!(sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(running.exists());
+        drop(lock);
+        assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(!running.exists());
+        assert!(!lock_of(&running).exists());
         let _ = fs::remove_dir_all(&versions);
     }
 
