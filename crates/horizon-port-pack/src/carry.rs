@@ -2478,6 +2478,7 @@ mod tests {
     fn carry_alone(jar: &Path, out: &Path) -> Result<Report, String> {
         let info = crate::jar::JarInfo {
             mod_id: "example".into(),
+            version: "1.0".into(),
             ..Default::default()
         };
         let pack = Pack {
@@ -3634,10 +3635,6 @@ mod tests {
         write_jar(
             &jar,
             &[
-                (
-                    "META-INF/neoforge.mods.toml",
-                    b"license = \"MIT\"\n[[mods]]\nmodId = \"example\"\nversion = \"1.0\"\n",
-                ),
                 ("assets/example/models/item/crusher.json", model),
                 ("assets/example/models/item/dust.json", model),
                 (
