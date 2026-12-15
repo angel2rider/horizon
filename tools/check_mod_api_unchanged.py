@@ -475,7 +475,12 @@ def handlers_taken_by_calls(guest, calls):
 
 
 def registered_handler_traits(root):
-    """Plain handler traits the vocab registers with handler! under root."""
+    """Plain handler traits the vocab registers with handler! under root.
+
+    Only the head's root is read: a base built in a worktree has its source, but a stored snapshot's
+    marker names the path it was generated from, which on another run is the head's own checkout.
+    The generated wire already says what the base had (its view lines), so the traits new there are
+    the ones to explain."""
     if root is None:
         return set()
     path = Path(root) / "crates/horizon-mod-vocab/src/wire/wire_handlers.rs"
@@ -621,12 +626,19 @@ def explained_additions(base_dir, head_dir, diffs, base_root, head_root, base_re
         head, held_calls = guest_wire_without_held_additions(head, base)
         if head is None:
             return nothing
+        # Find the added calls first: a handler an added call takes is removed with it, and a
+        # newly registered handler trait explains its own lines. Then remove the handlers while
+        # their held impls are still whole, and the calls after, so neither removal eats the
+        # other's lines.
+        stripped, _, calls = guest_wire_without_calls(head, base)
+        if stripped is None:
+            return nothing
+        taken = handlers_taken_by_calls(full, calls)
+        taken |= registered_handler_traits(head_root)
+        head, handlers = guest_wire_without_handlers(head, base, taken)
         head, base, calls = guest_wire_without_calls(head, base)
         if head is None:
             return nothing
-        taken = handlers_taken_by_calls(full, calls)
-        taken |= registered_handler_traits(head_root) - registered_handler_traits(base_root)
-        head, handlers = guest_wire_without_handlers(head, base, taken)
         calls.update(held_calls)
         if hooks:
             try:
@@ -882,7 +894,8 @@ def compare(base_dir, head_dir, allow_added=False, base_root=None, head_root=Non
             print("Parts modules added (accepted): " + ", ".join(sorted(parts_additions)))
         if notes_revised:
             print(f"Hook notes revised under a listed exact revision (accepted): {NOTE_UPDATES}")
-        explained = bool(hook_additions or call_additions or parts_additions or notes_revised)
+        explained = bool(hook_additions or call_additions or handler_additions or parts_additions
+                        or notes_revised)
     status = verdict(files_added, files_removed, diffs, explained, allow_added, internals, failing + ambiguous, stale)
     lines = summary(files_added, files_removed, diffs, internals=internals, accepted=accepted, stale=stale,
                     ambiguous=ambiguous)
