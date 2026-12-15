@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
 mod face_buttons;
+#[cfg(target_os = "macos")]
+mod game_controller;
 mod hid_layout;
 mod sdl_row;
 mod trigger_effects;
@@ -30,6 +32,14 @@ pub(super) struct Devices {
     active: Option<gilrs::GamepadId>,
     /// The pads whose first input the log has named.
     heard: Vec<gilrs::GamepadId>,
+    /// macOS: the GameController fallback reader, the names it last
+    /// reported and the ones whose first input the log has named (#22867).
+    #[cfg(target_os = "macos")]
+    gc: game_controller::Reader,
+    #[cfg(target_os = "macos")]
+    gc_heard: Vec<String>,
+    #[cfg(target_os = "macos")]
+    gc_names: Vec<String>,
     /// Vibrations playing (an effect stops when dropped) and when they end.
     rumbles: Vec<(gilrs::ff::Effect, Instant)>,
     /// The active pad is a DualSense.
@@ -189,13 +199,21 @@ impl Devices {
             (None, Some(routed)) => routed.clone(),
             (None, None) => Vec::new(),
         };
-        json!({
+        #[allow(unused_mut)]
+        let mut status = json!({
             "backend": self.gilrs.is_some() || self.routed.is_some(),
             "controllers": pads,
             "dualsense_output": self.output.as_ref().and_then(|o| o.open()).map(|t| format!("{t:?}")),
             "pad_output": self.xbox_output.as_ref().and_then(|o| o.open()).map(|t| format!("{t:?}")),
             "trigger_effects": self.shown.map(|s| s.triggers),
-        })
+        });
+        // macOS: what GameController reported at the last fallback poll, so
+        // `pad status` shows the reader that is actually playing (#22867).
+        #[cfg(target_os = "macos")]
+        {
+            status["game_controller"] = json!(self.gc_names);
+        }
+        status
     }
 }
 
@@ -432,6 +450,11 @@ impl Pads {
             self.devices.active = None;
             self.devices.known.clear();
             self.devices.heard.clear();
+            #[cfg(target_os = "macos")]
+            {
+                self.devices.gc_heard.clear();
+                self.devices.gc_names.clear();
+            }
             self.device = None;
             self.devices.rumbles.clear();
             self.devices.dualsense = false;
@@ -541,6 +564,38 @@ impl Pads {
                 .and_then(|(id, _)| xbox_target(gilrs, id))
                 .unwrap_or(xbox::Target::ANY);
             self.device = gilrs.gamepads().next().map(|(_, pad)| device_of(&pad));
+            #[cfg(target_os = "macos")]
+            {
+                // No gilrs pad was touched. On macOS gilrs can list a pad
+                // whose HID values never arrive (ad-hoc signed builds and
+                // the Input Monitoring permission, #22867): GameController
+                // reports the same pad through the system daemon, so a
+                // touched one plays from there until gilrs hears a pad.
+                let pads = self.devices.gc.poll();
+                self.devices.gc_names = pads.iter().map(|(name, _)| name.clone()).collect();
+                if let Some((name, gc)) = pads.into_iter().find(|(_, gc)| gc.touched()) {
+                    if !self.devices.gc_heard.contains(&name) {
+                        self.devices.gc_heard.push(name.clone());
+                        log::info!(
+                            "Controller first input: {name} (macOS GameController; gilrs reports no input)"
+                        );
+                    }
+                    if self.device.is_none() {
+                        self.device = Some(Device {
+                            name: name.clone(),
+                            vendor: None,
+                            product: None,
+                        });
+                    }
+                    if let Some((_, pad)) = gilrs.gamepads().next() {
+                        self.style = GlyphStyle::of_device(pad.vendor_id(), pad.product_id());
+                    }
+                    let state = gc.to_pad_state();
+                    keep_peaks(&mut self.peaks, [state.left, state.right]);
+                    self.seen.see(&state);
+                    return state;
+                }
+            }
             return PadState::default();
         };
         self.device = Some(device_of(&pad));
