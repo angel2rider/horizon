@@ -3938,16 +3938,24 @@ impl PackPost {
         let head: &[u8] = bytemuck::cast_slice(&ours);
         let n = head.len().min(pass.block.len());
         pass.block[..n].copy_from_slice(&head[..n]);
+        // `atlasSize` is the size of the atlas this draw binds: entity and hand draws bind the
+        // shared HUD atlas (`pass.atlas`), terrain the block atlas.
+        let shared_atlas = pass.atlas.as_ref().map(|_| self.gui_size);
         for (index, ty, offset) in &pass.uniforms {
             let Some((i, v)) = index.and_then(|i| Some((i, self.uniforms.values.get(i)?))) else {
                 continue;
             };
+            let name = pack_uniforms::NAMES.get(i).copied();
+            let atlas;
+            let v = if name == Some("atlasSize") {
+                atlas = self.uniforms.atlas_size(shared_atlas);
+                &atlas
+            } else {
+                v
+            };
             // A built-in of another type keeps its initial value (0); custom uniforms were
             // checked when the pass was built.
-            if pack_uniforms::NAMES
-                .get(i)
-                .is_none_or(|name| v.read_as(name, ty))
-            {
+            if name.is_none_or(|name| v.read_as(name, ty)) {
                 v.write(ty, &mut pass.block, *offset as usize);
             }
         }

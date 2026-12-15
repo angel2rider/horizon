@@ -854,6 +854,12 @@ fn smooth(value: f32, target: f32, half_life: f32, dt: f32) -> f32 {
 }
 
 impl FrameUniforms {
+    /// `atlasSize` for a draw: the atlas bound to its `texture`, `shared` when that is the
+    /// shared HUD atlas (entities, the hand, the sky's sprites), else the block atlas.
+    pub(super) fn atlas_size(&self, shared: Option<[u32; 2]>) -> Value {
+        Value::i(&shared.unwrap_or(self.atlas).map(|side| side as i32))
+    }
+
     /// Forgets the frames before (the previous camera, smoothed values, the clock and the
     /// centre depth), keeping the pack's atlas size and shadow settings.
     pub(super) fn reset_history(&mut self) {
@@ -2876,6 +2882,25 @@ pub(super) mod initial_history_tests {
                 float(current).map(f32::to_bits)
             );
         }
+    }
+
+    /// `atlasSize` follows the atlas a draw binds: the shared HUD atlas for entity, hand and
+    /// sky-sprite draws, the block atlas for terrain.
+    #[test]
+    fn atlas_size_follows_the_bound_atlas() {
+        let uniforms = FrameUniforms {
+            atlas: [256, 128],
+            ..FrameUniforms::default()
+        };
+        let size = |v: Value| match v {
+            Value::I(i) => [i[0], i[1]],
+            Value::F(_) => panic!("atlasSize is an ivec2"),
+        };
+        assert_eq!(size(uniforms.atlas_size(None)), [256, 128]);
+        assert_eq!(
+            size(uniforms.atlas_size(Some([4096, 12288]))),
+            [4096, 12288]
+        );
     }
 
     /// Iris 1.11.7 (probe pack): `ambientLight` is the dimension type's (0.1 in the Nether,
