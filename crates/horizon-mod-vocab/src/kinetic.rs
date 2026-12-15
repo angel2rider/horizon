@@ -283,6 +283,7 @@ pub fn advance_angle(angle_degrees: f32, signed_speed_rpm: f32, partial_ticks: f
 /// stale speed: breaking a shaft splits the network on the next read,
 /// and placing one reconnects it.
 // no wire: a mod-side graph held in Part state; it is resolved where it is held, never sent.
+// exhaustive: its nodes are private; mods build it with KineticGraph::new and its insert methods
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct KineticGraph {
     nodes: BTreeMap<[i32; 3], KineticNode>,
@@ -471,6 +472,7 @@ pub const KINETIC: CapabilityKey<dyn KineticHandler> = CapabilityKey::new("horiz
 /// never changes (the axis is in its block state, read by the provider
 /// that builds this handler).
 // no wire: a mod-side handler invoked where it was built; never crosses the boundary.
+// exhaustive: its node is private; mods build it with FixedKineticHandler::new
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FixedKineticHandler {
     node: KineticNode,
