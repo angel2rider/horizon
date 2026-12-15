@@ -735,14 +735,16 @@ impl ResolveCtx<'_> {
             };
         }
         if let Some(node) = self.selected.get(req.id.as_str()).copied() {
-            return if req.matches(&node.version, node.sha256.as_deref()) {
-                Ok(())
-            } else {
-                Err(format!(
+            if !req.matches(&node.version, node.sha256.as_deref()) {
+                return Err(format!(
                     "{owner} requires {} {}, but the selected {} is {}.",
                     req.id, req.requirement, req.id, node.version
-                ))
-            };
+                ));
+            }
+            // A selected mod's own requirements still resolve here, so a cycle
+            // among the selected mods is named instead of slipping through.
+            let node = node.clone();
+            return self.visit(&node, stack);
         }
         if let Some(node) = self.chosen.get(req.id.as_str()).copied() {
             if !req.matches(&node.version, node.sha256.as_deref()) {
