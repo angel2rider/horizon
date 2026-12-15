@@ -349,12 +349,30 @@ impl PalettedContainer {
     }
 }
 
+/// Palettes at most this long look for an earlier equal slot by scanning
+/// instead of hashing. Chunk sections carry a handful of states, and a tag
+/// compare stops at the first differing field while a hash reads the whole
+/// tag, so the quadratic scan is cheaper and allocation-free for small
+/// palettes. Longer palettes (including hostile input) keep the hash set so
+/// the work stays linear.
+const LINEAR_DUPLICATE_SCAN_MAX: usize = 16;
+
 /// Resolve duplicate imported palette tags once, not once per cell on every save.
 fn duplicate_palette_slots(palette: &[Tag]) -> Option<Box<[u32]>> {
+    let mut aliases: Option<Box<[u32]>> = None;
+    if palette.len() <= LINEAR_DUPLICATE_SCAN_MAX {
+        for (id, tag) in palette.iter().enumerate().skip(1) {
+            if let Some(first) = palette[..id].iter().position(|earlier| earlier == tag) {
+                let aliases = aliases.get_or_insert_with(|| (0..palette.len() as u32).collect());
+                aliases[id] = first as u32;
+            }
+        }
+        return aliases;
+    }
+
     use std::collections::hash_map::Entry;
 
     let mut seen = HashMap::with_capacity(palette.len());
-    let mut aliases: Option<Box<[u32]>> = None;
     for (id, tag) in (0u32..).zip(palette) {
         match seen.entry(tag) {
             Entry::Vacant(slot) => {

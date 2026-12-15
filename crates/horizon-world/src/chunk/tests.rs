@@ -215,6 +215,72 @@ fn packing_matches_the_structural_tag_encoder_after_loading_duplicate_slots_and_
     }
 }
 
+/// Loading duplicate palette slots and saving again collapses each tag to its
+/// first slot whether the load scanned a small palette or hashed a large one:
+/// the saved palette is the first-use order of the tags and every cell keeps
+/// its tag across the round trip.
+#[test]
+fn duplicate_palette_slots_collapse_below_and_above_the_linear_scan_limit() {
+    for length in [
+        2,
+        7,
+        8,
+        LINEAR_DUPLICATE_SCAN_MAX - 1,
+        LINEAR_DUPLICATE_SCAN_MAX,
+        LINEAR_DUPLICATE_SCAN_MAX + 1,
+        40,
+    ] {
+        // Slot `id` repeats an earlier tag every third slot.
+        let tags: Vec<Tag> = (0..length)
+            .map(|id| {
+                Tag::compound([
+                    ("Name", Tag::String(key(&format!("test:block_{}", id % 3)))),
+                    (
+                        "Properties",
+                        Tag::compound([("lit", Tag::String(key("true")))]),
+                    ),
+                ])
+            })
+            .collect();
+        let mut storage = PackedStorage::new(bits_for_palette(tags.len(), 4), 4096).unwrap();
+        for cell in 0..4096 {
+            storage.set(cell, ((cell * 31) % length) as u32).unwrap();
+        }
+        let input = Tag::compound([
+            ("palette", Tag::List(tags.clone())),
+            (
+                "data",
+                Tag::LongArray(storage.words().iter().map(|&word| word as i64).collect()),
+            ),
+        ]);
+        let loaded = PalettedContainer::from_nbt(&input, 4096, 4).unwrap();
+        let saved_tag = loaded.to_nbt();
+        let Tag::Compound(map) = &saved_tag else {
+            unreachable!()
+        };
+        let Some(Tag::List(saved)) = map.get(&key("palette")) else {
+            panic!("no palette")
+        };
+        // Independent reference: first cell use of each tag, no alias table.
+        let mut expected: Vec<Tag> = Vec::new();
+        for cell in 0..4096 {
+            let tag = &tags[(cell * 31) % length];
+            if !expected.contains(tag) {
+                expected.push(tag.clone());
+            }
+        }
+        assert_eq!(saved, &expected, "palette length {length}");
+        let reloaded = PalettedContainer::from_nbt(&saved_tag, 4096, 4).unwrap();
+        for cell in 0..4096 {
+            assert_eq!(
+                reloaded.get(cell).unwrap(),
+                &tags[(cell * 31) % length],
+                "palette length {length} cell {cell}"
+            );
+        }
+    }
+}
+
 /// The pre-optimization `get`, kept to compare against in the benchmark.
 fn baseline_get(section: &BlockSection<'_>, index: usize) -> io::Result<BlockStateId> {
     if index >= 4096 {
