@@ -12,7 +12,7 @@
 //! network whose consumers' [stress impact](KineticNode::consuming) exceeds
 //! its generated [stress capacity](KineticNode::generating) stalls at
 //! speed 0, as does one fed by sources that disagree about the speed at
-//! some block (a conflict).
+//! some block (a conflict), or one whose transmission overflows a float.
 //!
 //! Reach a network from the world with [`kinetic_info_at`]: it walks the
 //! [`KINETIC`] capability from a position and resolves the component it
@@ -212,14 +212,14 @@ fn connects(a: &KineticNode, b: &KineticNode, step: [i32; 3]) -> bool {
 
 /// The speed `to` turns at when `from` (turning at `from_speed`, in
 /// `from`'s local sign) drives it across their shared step: unchanged
-/// along a shared axis (re-expressed in `to`'s sign), negated across a
-/// cog mesh, scaled there by the ratio of the cogs' factors so driving
-/// a mesh in one direction and back out returns the starting speed.
+/// along a shared axis, negated across a cog mesh, scaled there by the
+/// ratio of the cogs' factors so driving a mesh in one direction and
+/// back out returns the starting speed. Either way the speed is
+/// re-expressed in `to`'s sign, so opposite-facing representations of
+/// one rotation agree.
 fn transmitted(from: &KineticNode, from_speed: f32, to: &KineticNode) -> f32 {
-    let mut speed = from_speed;
-    if axis_line(from.axis) == axis_line(to.axis) {
-        speed *= axis_sign(from.axis) * axis_sign(to.axis);
-    } else {
+    let mut speed = from_speed * axis_sign(from.axis) * axis_sign(to.axis);
+    if axis_line(from.axis) != axis_line(to.axis) {
         speed = -speed * (to.effective_factor() / from.effective_factor());
     }
     speed
@@ -249,8 +249,8 @@ pub struct KineticInfo {
     pub stress_impact: f32,
     /// Whether the impact exceeds the capacity: the network stalls.
     pub over_stressed: bool,
-    /// Whether sources disagree about some block's speed: the network
-    /// stalls.
+    /// Whether sources disagree about some block's speed, or a
+    /// transmission cannot be represented: the network stalls.
     pub conflicted: bool,
     /// Whether any node in the network generates rotation.
     pub powered: bool,
@@ -274,7 +274,10 @@ impl KineticInfo {
 /// a rotating part's angle calls this per frame with the speed
 /// [`kinetic_speed_at`] resolved for its block.
 pub fn advance_angle(angle_degrees: f32, signed_speed_rpm: f32, partial_ticks: f32) -> f32 {
-    (angle_degrees + signed_speed_rpm * 0.3 * partial_ticks).rem_euclid(360.0)
+    // rem_euclid may round a tiny negative remainder up to exactly 360.0;
+    // the documented range is [0, 360).
+    let wrapped = (angle_degrees + signed_speed_rpm * 0.3 * partial_ticks).rem_euclid(360.0);
+    if wrapped == 360.0 { 0.0 } else { wrapped }
 }
 
 /// One level's kinetic nodes and the networks they form. A mod keeps one
@@ -401,6 +404,12 @@ impl KineticGraph {
             let from_speed = assigned[&at];
             for next in self.neighbours(at) {
                 let candidate = transmitted(from, from_speed, &self.nodes[&next]);
+                if !candidate.is_finite() {
+                    // An unrepresentable speed (a factor ratio that overflows)
+                    // stalls the network rather than propagating infinity.
+                    conflicted = true;
+                    continue;
+                }
                 match assigned.get(&next) {
                     None => {
                         assigned.insert(next, candidate);
@@ -682,6 +691,38 @@ mod tests {
         assert!((advance_angle(350.0, 100.0, 1.0) - 20.0).abs() < 1e-4);
         assert!((advance_angle(10.0, -100.0, 1.0) - 340.0).abs() < 1e-4);
         assert!((advance_angle(45.0, 100.0, 0.5) - 60.0).abs() < 1e-4);
+        // A tiny negative step rounds to 360.0 in rem_euclid; it stays in [0, 360).
+        assert_eq!(advance_angle(0.0, -0.001, 0.001), 0.0);
+    }
+
+    #[test]
+    fn a_mesh_re_expresses_the_speed_in_each_blocks_sign() {
+        // An East shaft at +64 and a West shaft at -64 are the same
+        // rotation; both drive a South cog at the same speed.
+        let drive = |axis: Direction, speed: f32| {
+            let mut graph = KineticGraph::new();
+            graph.insert([0, 0, 0], KineticNode::shaft(axis).generating(speed, 100.0));
+            graph.insert([1, 0, 0], KineticNode::cog(Direction::South));
+            graph.speed_at([1, 0, 0])
+        };
+        assert_eq!(drive(Direction::East, 64.0), -64.0);
+        assert_eq!(drive(Direction::West, -64.0), -64.0);
+    }
+
+    #[test]
+    fn an_unrepresentable_mesh_speed_stalls_instead_of_going_infinite() {
+        let mut graph = KineticGraph::new();
+        graph.insert(
+            [0, 0, 0],
+            KineticNode::shaft(Direction::East).generating(64.0, 100.0),
+        );
+        graph.insert(
+            [1, 0, 0],
+            KineticNode::cog(Direction::South).with_speed_factor(1e38),
+        );
+        let info = graph.resolve_at([1, 0, 0]).expect("the cog resolves");
+        assert!(info.conflicted);
+        assert_eq!(info.signed_speed_rpm, 0.0);
     }
 
     #[test]
