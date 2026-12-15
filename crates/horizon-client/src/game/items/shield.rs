@@ -325,28 +325,39 @@ impl Game<'_> {
         }
         // BlocksAttacks.disable: item cooldown and stopUsingItem.
         let ticks = disable * component.disable_scale;
-        let ticks = if ticks > 0.0 {
+        let mut ticks = if ticks > 0.0 {
             (ticks * 20.0).round() as u32
         } else {
             0
         };
         if ticks > 0 {
+            // player_shield_disable (version 2): a listener may change the
+            // stun window's ticks or cancel the cooldown outright; with no
+            // listener both writes are the identity, as before.
+            let mut cancel = false;
             if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone())
             {
-                self.native_player_shield_disable(player, &name, ticks);
+                self.native_player_shield_disable(player, &name, &mut ticks, &mut cancel);
             }
             let used = self
                 .using
                 .and_then(|(slot, _)| self.stack_in(slot))
                 .cloned();
             let item = used.as_ref().map(|stack| stack.item.clone());
-            let mut cancel = false;
-            if let (Some(player), Some(name), Some(item)) =
-                (self.lan_acting_uuid, self.lan_acting_name.clone(), item)
-            {
-                self.native_player_item_cooldown(player, &name, &item, ticks as i32, &mut cancel);
+            if !cancel && ticks > 0 {
+                if let (Some(player), Some(name), Some(item)) =
+                    (self.lan_acting_uuid, self.lan_acting_name.clone(), item)
+                {
+                    self.native_player_item_cooldown(
+                        player,
+                        &name,
+                        &item,
+                        ticks as i32,
+                        &mut cancel,
+                    );
+                }
             }
-            if !cancel {
+            if !cancel && ticks > 0 {
                 self.shield_cooldown = ticks;
                 // ItemCooldowns.addCooldown(stack, ticks) on the shield's group: a guest is
                 // sent it (ServerItemCooldowns), which keeps the shield down on their screen,
@@ -450,6 +461,97 @@ mod durability_tests {
             assert_eq!(block(game), 0);
             assert_eq!(wear.take_asked(), [8]);
         });
+    }
+
+    /// #19578: `player_shield_disable` (version 2) lets a listener shorten
+    /// or cancel the shield stun window; with no listener the vanilla ticks
+    /// stand. Either way the raised item stops being used.
+    #[test]
+    #[ignore = "daily"]
+    fn shield_disable_listener_changes_or_cancels_the_cooldown() {
+        use mod_api::{Flow, Hooks, ModEntry};
+        use std::sync::{Arc, Mutex};
+
+        struct Probe(Arc<Mutex<Vec<u32>>>, u8);
+        #[mod_api::__subscriptions]
+        impl Hooks for Probe {
+            fn player_shield_disable(
+                &self,
+                _host: &mut dyn mod_api::ServerHost,
+                event: &mut mod_api::PlayerShieldDisableEvent<'_>,
+            ) -> Flow {
+                self.0.lock().unwrap().push(event.ticks);
+                match self.1 {
+                    1 => {
+                        event.ticks = 3;
+                        Flow::Continue
+                    }
+                    _ => Flow::Cancel,
+                }
+            }
+        }
+
+        fn blocked(game: &mut Game<'_>) -> (bool, u32) {
+            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
+            game.lan_acting_uuid = Some(123);
+            game.lan_acting_name = Some("player".into());
+            game.offhand = Some(ItemStack::new("minecraft:shield", 1));
+            game.using = Some((OFFHAND_SLOT, 20));
+            game.combat.player_attacker = Some(([11.5, 64.0, -3.25], 5.0));
+            game.after_block(
+                BlockOutcome {
+                    blocking_item_used: true,
+                    hurt: false,
+                    blocked: 4.0,
+                    shield_damage: 0,
+                    fully_blocked: true,
+                    sound: false,
+                    knockback: false,
+                    canceled: false,
+                    dealt: 0.0,
+                },
+                (None, false),
+                HurtSource {
+                    damage_type: "minecraft:player_attack",
+                    causing: 1,
+                    direct: 1,
+                    position: None,
+                },
+                &horizon_client::health::NO_ATTACK,
+            );
+            (game.using.is_none(), game.shield_cooldown)
+        }
+
+        // No listener: the vanilla window stands, as before this hook could
+        // change it.
+        super::super::native_entity_refs::tests::with_game(|game| {
+            let (stopped, cooldown) = blocked(game);
+            assert!(stopped);
+            assert!(cooldown > 0, "vanilla ticks with no listener: {cooldown}");
+        });
+
+        for (action, expected) in [(1u8, 3u32), (2u8, 0u32)] {
+            let heard = Arc::new(Mutex::new(Vec::new()));
+            let mods: mod_api::Mods = vec![ModEntry::new(
+                "probe",
+                Box::new(Probe(heard.clone(), action)),
+            )]
+            .into();
+            mod_platform::testing::with_mods(mods, || {
+                super::super::native_entity_refs::tests::with_game(|game| {
+                    let (stopped, cooldown) = blocked(game);
+                    assert!(stopped, "the raised item still stops being used");
+                    assert_eq!(cooldown, expected);
+                });
+            });
+            let heard = heard.lock().unwrap();
+            assert_eq!(heard.len(), 1);
+            assert!(
+                heard[0] > 0,
+                "the vanilla ticks the listener saw: {}",
+                heard[0]
+            );
+        }
     }
 }
 

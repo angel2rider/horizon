@@ -2500,17 +2500,19 @@ impl Game<'_> {
     ) {
         self.fire_trade_with_villager(merchant, kind, offer);
     }
-    /// A server player's shield was disabled by a blocked melee hit. The
-    /// shield cooldown is set immediately after this call. Helpers looking up
-    /// the guest through `self.lan` may find nothing during packet handling.
-    /// Server-side. 276.
+    /// A server player's shield was disabled by a blocked melee hit. Change
+    /// `ticks` to lengthen or shorten the shield stun window (0 starts no
+    /// cooldown), or set `cancel` to skip starting it; the cooldown is set
+    /// immediately after this call. Helpers looking up the guest through
+    /// `self.lan` may find nothing during packet handling. Server-side.
     pub(in crate::game) fn native_player_shield_disable(
         &mut self,
         player: u128,
         name: &str,
-        ticks: u32,
+        ticks: &mut u32,
+        cancel: &mut bool,
     ) {
-        self.fire_player_shield_disable(player, name, ticks);
+        self.fire_player_shield_disable(player, name, ticks, cancel);
     }
     /// A server player selected a loom pattern, after the loom menu accepted the button. `pattern` is
     /// the zero-based button index. Server-side.
