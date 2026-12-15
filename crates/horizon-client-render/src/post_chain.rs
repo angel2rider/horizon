@@ -19,6 +19,7 @@
 //!
 //! Every target keeps GL's rows (row 0 is the bottom edge): the frame is flipped into
 //! the chain's `main` and back, and each pass draws with clip y negated.
+use crate::gfx::target_cache::TargetCache;
 use horizon_assets::resource_source::ResourceSource;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -634,6 +635,69 @@ fn read_chain(
                 "Spectator entities {entities:?}, shader {id}, resource {resource}: {error}"
             ))
         }
+    }
+}
+
+/// The passes of one chain over one encoder, kept open while consecutive passes write the
+/// same target: a second pass over the same attachments would begin and end a pass, and load
+/// and store the target, for what the open pass already has. Draw order is the passes' order
+/// within the one pass, and blending, depth and load/store are the same as across two.
+struct Passes {
+    open: Option<wgpu::RenderPass<'static>>,
+    targets: TargetCache<usize>,
+    /// Whether the next pass may join the open one. Off while passes are timed (each pass
+    /// writes its own timestamps), and for a pass that reads the depth of the target it writes
+    /// (a target cannot be both an attachment and a sampled binding of one pass).
+    sharing: bool,
+}
+
+impl Passes {
+    fn new() -> Self {
+        Self {
+            open: None,
+            targets: TargetCache::new(),
+            sharing: true,
+        }
+    }
+
+    /// The pass to draw target `target` (its `view`) into: the open one when it writes the
+    /// same target, else a new one over it.
+    fn pass<'a>(
+        &'a mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: usize,
+        view: &wgpu::TextureView,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+    ) -> &'a mut wgpu::RenderPass<'static> {
+        let shared = self.sharing && timestamp_writes.is_none() && !self.targets.bind(target);
+        if !shared {
+            self.finish();
+            self.open = Some(
+                encoder
+                    .begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("Post effect pass"),
+                        timestamp_writes,
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view,
+                            resolve_target: None,
+                            depth_slice: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Load,
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        ..Default::default()
+                    })
+                    .forget_lifetime(),
+            );
+        }
+        self.open.as_mut().expect("opened above")
+    }
+
+    /// Ends the open pass, if any: what follows begins its own.
+    fn finish(&mut self) {
+        drop(self.open.take());
+        self.targets.reset();
     }
 }
 
@@ -1339,9 +1403,13 @@ impl PostEffects {
             staging.0.as_image_copy(),
             copy_size,
         );
+        // The blits are single passes around the chains: never joined to another.
+        let mut passes = Passes::new();
+        passes.sharing = false;
         self.run_pass(
             device,
             queue,
+            &mut passes,
             encoder,
             &blit,
             [(&staging.1, size), (&staging.1, size)],
@@ -1376,6 +1444,7 @@ impl PostEffects {
         self.run_pass(
             device,
             queue,
+            &mut passes,
             encoder,
             &blit,
             [(&work.1, size), (&work.1, size)],
@@ -1619,7 +1688,17 @@ impl PostEffects {
             (0, Some(depth)) => depth,
             _ => &chain.depths[i].as_ref().expect("made for the pass").1,
         };
+        // Consecutive passes writing one target share its pass: nothing else is encoded
+        // between them but buffer writes and bind groups.
+        let mut passes = Passes::new();
         for pass in &chain.passes {
+            // A pass reading the depth of the target it writes cannot share it: one pass
+            // cannot sample what it attaches. Nor can a timed one: each writes its own
+            // timestamps.
+            let reads_own_depth = pass.refs.iter().any(
+                |r| matches!(r.src, Src::Target { index, depth: true } if index == pass.output),
+            );
+            passes.sharing = timing.is_none() && !reads_own_depth;
             if let Some(translated) = &pass.translated {
                 let inputs: Vec<(&wgpu::TextureView, [u32; 2])> = pass
                     .refs
@@ -1636,6 +1715,7 @@ impl PostEffects {
                 self.draw_translated(
                     device,
                     queue,
+                    &mut passes,
                     encoder,
                     pass,
                     translated,
@@ -1650,6 +1730,7 @@ impl PostEffects {
             self.run_pass(
                 device,
                 queue,
+                &mut passes,
                 encoder,
                 pass,
                 [a, b],
@@ -1659,6 +1740,7 @@ impl PostEffects {
                 timing.as_deref_mut(),
             );
         }
+        passes.finish();
     }
 
     /// `PostPass.addToFrame`'s execution for a translated pass.
@@ -1667,6 +1749,7 @@ impl PostEffects {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        passes: &mut Passes,
         encoder: &mut wgpu::CommandEncoder,
         pass: &Pass,
         translated: &Translated,
@@ -1729,23 +1812,14 @@ impl PostEffects {
             layout: &translated.layout,
             entries: &entries,
         });
-        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Post effect pass"),
-            timestamp_writes: timing.and_then(|t| t.writes("Post effect")),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: output.0,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+        let timestamp_writes = timing.and_then(|t| t.writes("Post effect"));
+        let rp = passes.pass(encoder, pass.output, output.0, timestamp_writes);
         rp.set_pipeline(pipeline);
         rp.set_bind_group(0, &group, &[]);
         rp.draw(0..3, 0..1);
+        if !passes.sharing {
+            passes.finish();
+        }
     }
 
     /// `PostPass.addToFrame`'s execution: one fullscreen triangle.
@@ -1754,6 +1828,7 @@ impl PostEffects {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        passes: &mut Passes,
         encoder: &mut wgpu::CommandEncoder,
         pass: &Pass,
         inputs: [(&wgpu::TextureView, [u32; 2]); 2],
@@ -1819,23 +1894,14 @@ impl PostEffects {
                 },
             ],
         });
-        let mut rp = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("Post effect pass"),
-            timestamp_writes: timing.and_then(|t| t.writes("Post effect")),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: output.0,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
+        let timestamp_writes = timing.and_then(|t| t.writes("Post effect"));
+        let rp = passes.pass(encoder, pass.output, output.0, timestamp_writes);
         rp.set_pipeline(pipeline);
         rp.set_bind_group(0, &group, &[]);
         rp.draw(0..3, 0..1);
+        if !passes.sharing {
+            passes.finish();
+        }
     }
 }
 

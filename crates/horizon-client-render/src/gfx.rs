@@ -784,6 +784,7 @@ mod off_page;
 use off_page::move_off_page;
 pub mod submit;
 mod sunrise_fan;
+pub(crate) mod target_cache;
 mod timing;
 pub mod translucency;
 pub(crate) mod upload;
