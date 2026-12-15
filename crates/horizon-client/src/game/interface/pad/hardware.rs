@@ -40,6 +40,11 @@ pub(super) struct Devices {
     gc_heard: Vec<String>,
     #[cfg(target_os = "macos")]
     gc_names: Vec<String>,
+    /// macOS: the GameController fallback is what the last read played
+    /// (no gilrs pad was active), so a switch back to gilrs is a source
+    /// change and not a release of every button.
+    #[cfg(target_os = "macos")]
+    gc_playing: bool,
     /// Vibrations playing (an effect stops when dropped) and when they end.
     rumbles: Vec<(gilrs::ff::Effect, Instant)>,
     /// The active pad is a DualSense.
@@ -571,25 +576,33 @@ impl Pads {
                 // the Input Monitoring permission, #22867): GameController
                 // reports the same pad through the system daemon, so a
                 // touched one plays from there until gilrs hears a pad.
-                let pads = self.devices.gc.poll();
-                self.devices.gc_names = pads.iter().map(|(name, _)| name.clone()).collect();
-                if let Some((name, gc)) = pads.into_iter().find(|(_, gc)| gc.touched()) {
+                let polled = self.devices.gc.poll();
+                self.devices.gc_names = polled.names;
+                if polled.dropped {
+                    // The pad being played went away: what it held is not a
+                    // release, so nothing pending may act on it.
+                    self.devices.gc_playing = false;
+                    self.seen = gamepad::Seen::broken();
+                    self.menu.armed = None;
+                    self.radial.cancel();
+                    self.menu.stop_craft();
+                }
+                if let Some((name, gc)) = polled.pad {
+                    self.devices.gc_playing = true;
                     if !self.devices.gc_heard.contains(&name) {
                         self.devices.gc_heard.push(name.clone());
                         log::info!(
                             "Controller first input: {name} (macOS GameController; gilrs reports no input)"
                         );
                     }
-                    if self.device.is_none() {
-                        self.device = Some(Device {
-                            name: name.clone(),
-                            vendor: None,
-                            product: None,
-                        });
-                    }
-                    if let Some((_, pad)) = gilrs.gamepads().next() {
-                        self.style = GlyphStyle::of_device(pad.vendor_id(), pad.product_id());
-                    }
+                    // The pad in use is the GameController one, whatever
+                    // gilrs lists first: its name and glyph family.
+                    self.style = style_of(&name);
+                    self.device = Some(Device {
+                        name,
+                        vendor: None,
+                        product: None,
+                    });
                     let state = gc.to_pad_state();
                     keep_peaks(&mut self.peaks, [state.left, state.right]);
                     self.seen.see(&state);
@@ -598,6 +611,15 @@ impl Pads {
             }
             return PadState::default();
         };
+        #[cfg(target_os = "macos")]
+        if std::mem::take(&mut self.devices.gc_playing) {
+            // gilrs hears a pad now: the GameController state stops here, so
+            // what it held is not a release and nothing pending may act on it.
+            self.seen = gamepad::Seen::broken();
+            self.menu.armed = None;
+            self.radial.cancel();
+            self.menu.stop_craft();
+        }
         self.device = Some(device_of(&pad));
         self.style = GlyphStyle::of_device(pad.vendor_id(), pad.product_id());
         self.devices.dualsense = is_dualsense(&pad);
@@ -678,6 +700,20 @@ fn touched(event: &gilrs::EventType, pad: &gilrs::Gamepad) -> bool {
         E::AxisChanged(axis, value, _) => axis_takes_over(axis, value, z_is_a_stick(pad)),
         E::ButtonChanged(_, value, _) => value > TAKEOVER,
         _ => false,
+    }
+}
+
+/// The glyph family a macOS GameController pad belongs to, from the vendor
+/// name it reports (the framework gives no USB ids).
+#[cfg(target_os = "macos")]
+fn style_of(name: &str) -> GlyphStyle {
+    let name = name.to_ascii_lowercase();
+    if name.contains("sony") || name.contains("playstation") {
+        GlyphStyle::PlayStation
+    } else if name.contains("nintendo") {
+        GlyphStyle::Nintendo
+    } else {
+        GlyphStyle::Xbox
     }
 }
 

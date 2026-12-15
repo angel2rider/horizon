@@ -16,8 +16,8 @@
 //! fallback -- `Pads::read` asks here only when gilrs produced no
 //! touched pad this read, so pads gilrs hears keep gilrs' states, events
 //! and taps. The reads are level-based; button edges come from successive
-//! polls downstream, as with the virtual pad. Stick Ys are down-positive in
-//! GameController and negated here, as SDL's driver negates them.
+//! polls downstream, as with the virtual pad. GameController's stick Ys are
+//! already up-positive, the convention Horizon's PadState uses.
 #[link(name = "GameController", kind = "framework")]
 unsafe extern "C" {}
 
@@ -35,15 +35,30 @@ use objc2_foundation::{NSArray, NSString};
 pub(super) struct Reader {
     started: bool,
     announced: bool,
+    /// The pad being played, kept while it stays connected: its whole state
+    /// is read each poll, not only the axes that first touched it (a stick
+    /// back under the takeover threshold is still a stick).
+    selected: Option<Retained<AnyObject>>,
+}
+
+/// One poll of the GameController pads.
+#[derive(Default)]
+pub(super) struct Polled {
+    /// Every extended gamepad, by name.
+    pub names: Vec<String>,
+    /// The pad being played, whole: its name and state.
+    pub pad: Option<(String, GcPad)>,
+    /// The pad being played went away since the last poll.
+    pub dropped: bool,
 }
 
 impl Reader {
-    /// Every extended gamepad GameController reports, by the name it gives
-    /// it: empty when the framework or the pads are absent.
-    pub(super) fn poll(&mut self) -> Vec<(String, GcPad)> {
+    /// Every extended gamepad GameController reports, and which one is being
+    /// played: empty when the framework or the pads are absent.
+    pub(super) fn poll(&mut self) -> Polled {
         autoreleasepool(|_| {
             let Some(class) = AnyClass::get(c"GCController") else {
-                return Vec::new();
+                return Polled::default();
             };
             if !self.started {
                 self.started = true;
@@ -65,26 +80,58 @@ impl Reader {
                 let Some(gamepad) = gamepad else {
                     continue;
                 };
-                // SAFETY: `name` is the controller's name string, or nil.
-                let name: Option<Retained<NSString>> = unsafe { msg_send![&controller, name] };
+                // SAFETY: `vendorName` is the controller's vendor name string,
+                // or nil. (`GCController` has no `name` property: asking for
+                // one raises an unrecognized-selector exception.)
+                let name: Option<Retained<NSString>> =
+                    unsafe { msg_send![&controller, vendorName] };
                 let name = name.map_or_else(
                     || format!("GameController pad {}", index + 1),
                     |name| name.to_string(),
                 );
-                pads.push((name, read_extended(&gamepad)));
+                pads.push((controller, name, read_extended(&gamepad)));
             }
+            let same = |a: &Retained<AnyObject>, b: &Retained<AnyObject>| std::ptr::eq(&**a, &**b);
+            // Someone using a pad other than `not` takes the play over, as a
+            // gilrs pad's event does.
+            let touched = |not: Option<&Retained<AnyObject>>| {
+                pads.iter().position(|(controller, _, pad)| {
+                    pad.touched() && not.is_none_or(|not| !same(controller, not))
+                })
+            };
+            let mut dropped = false;
+            // The pad being played stays selected while it is connected: its
+            // whole state is read, not only what first touched it.
+            let selected = match &self.selected {
+                Some(selected) => {
+                    match pads
+                        .iter()
+                        .position(|(controller, _, _)| same(controller, selected))
+                    {
+                        Some(i) => Some(touched(Some(selected)).unwrap_or(i)),
+                        None => {
+                            dropped = true;
+                            touched(None)
+                        }
+                    }
+                }
+                None => touched(None),
+            };
+            self.selected = selected.map(|i| pads[i].0.clone());
+            let names: Vec<String> = pads.iter().map(|(_, name, _)| name.clone()).collect();
             if !self.announced && !pads.is_empty() {
                 self.announced = true;
                 log::info!(
                     "Controller reader (GameController): {} connected ({})",
                     pads.len(),
-                    pads.iter()
-                        .map(|(name, _)| name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    names.join(", ")
                 );
             }
-            pads
+            Polled {
+                names,
+                pad: selected.map(|i| (pads[i].1.clone(), pads[i].2)),
+                dropped,
+            }
         })
     }
 }
@@ -110,7 +157,8 @@ fn value(input: Option<&AnyObject>) -> f32 {
 }
 
 /// A thumbstick pair as `[x, y]`, right and up positive: GameController's
-/// Y is positive downward, so it is negated, as SDL's MFi driver does.
+/// Y is already positive upward, as Horizon's `PadState` wants it (SDL
+/// negates it only for its own down-positive convention).
 fn stick(pair: Option<&AnyObject>) -> [f32; 2] {
     let Some(pair) = pair else {
         return [0.0; 2];
@@ -118,7 +166,7 @@ fn stick(pair: Option<&AnyObject>) -> [f32; 2] {
     // SAFETY: `xAxis`/`yAxis` are the pair's axis inputs, or nil.
     let x: Option<Retained<AnyObject>> = unsafe { msg_send![pair, xAxis] };
     let y: Option<Retained<AnyObject>> = unsafe { msg_send![pair, yAxis] };
-    [value(x.as_deref()), -value(y.as_deref())]
+    [value(x.as_deref()), value(y.as_deref())]
 }
 
 /// One extended gamepad as a [`GcPad`], positional like gilrs' SDL layout:

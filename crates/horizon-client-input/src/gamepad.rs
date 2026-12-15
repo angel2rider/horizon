@@ -163,7 +163,7 @@ impl PadState {
 /// the face button at the bottom is south, sticks are [x, y] with right
 /// and up positive, triggers run 0..1. The macOS reader
 /// (hardware/game_controller.rs in the client) fills this from
-/// GCExtendedGamepad, negating GameController's down-positive stick Ys, so
+/// GCExtendedGamepad, whose stick Ys are already up-positive, so
 /// a Nintendo pad is read by position here and by its letters later, exactly
 /// as a gilrs pad is.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

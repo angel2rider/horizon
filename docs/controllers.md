@@ -33,8 +33,8 @@ permission, which is keyed to the signing identity an ad-hoc signed
 nightly changes every build, so gilrs lists the pad but hears nothing
 (#22867); GameController is served by the system daemon and needs no
 such permission (it is also SDL's MFi backend). The fallback is
-positional like the SDL layout, its stick Ys negated from
-GameController's down-positive axes; `pad status` then lists a
+positional like the SDL layout, GameController's up-positive stick Ys
+taken as they are; `pad status` then lists a
 `game_controller` name set, and the first-input log line says
 `(macOS GameController; gilrs reports no input)`. Splitscreen's router
 still reads gilrs only, on every platform.
