@@ -573,7 +573,7 @@ fn a_registry_pin_takes_its_exact_version_and_file_or_refuses() {
             ],
         ),
     ]);
-    let plan = resolve_plan(&[zoom.clone()], &[], &[], &catalogue).unwrap();
+    let plan = resolve_plan(std::slice::from_ref(&zoom), &[], &[], &catalogue).unwrap();
     assert_eq!(
         plan.install.last().unwrap(),
         &ResolvedDep {
