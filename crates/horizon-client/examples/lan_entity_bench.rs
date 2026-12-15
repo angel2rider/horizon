@@ -592,6 +592,7 @@ impl Scene {
             spectator: false,
             permission: 0,
             horizon: true,
+            head_sync: false,
             moved: false,
             position: viewer_position,
             view_distance: VIEW_DISTANCE,

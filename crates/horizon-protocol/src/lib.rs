@@ -14,6 +14,7 @@ pub mod custom_book;
 pub mod entity_data;
 pub mod frame;
 pub mod hash_ops;
+pub mod head_rotation_sync;
 pub mod ids;
 pub mod item;
 pub mod map_custom_data;

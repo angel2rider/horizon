@@ -164,6 +164,7 @@ fn ranges_hold_the_packets_bodies_did() {
                     .map(|(k, (tracker, out))| Viewer {
                         entity_id: 1 + k as i32,
                         horizon: k % 3 != 2,
+                        head_sync: false,
                         sources: None,
                         spectator: all[k].spectator,
                         permission: (k % 3) as u8,
@@ -270,6 +271,7 @@ fn scattered_runs_charge_their_chunk_once() {
             .map(|(k, (tracker, out))| Viewer {
                 entity_id: 1 + k as i32,
                 horizon: true,
+                head_sync: false,
                 sources: None,
                 spectator: false,
                 permission: 0,
