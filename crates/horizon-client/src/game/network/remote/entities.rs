@@ -94,20 +94,23 @@ impl Game<'_> {
                 },
             );
         }
-        // A declared general entity gets a client row: the draw reads the
-        // rows, and move packets below keep its copy in step. The server's
-        // rows never reach this client, so without one nothing draws it.
-        if let Some(slot) = crate::game::general::general_type_catalog().slot(kind) {
-            self.resident_entities
+        // A declared general entity arriving here gets a client row unless
+        // the object-spawn path already made one: the draw reads the rows,
+        // and move packets below keep the copy in step.
+        if let Some(slot) = crate::game::general::general_type_catalog().slot(kind)
+            && self
+                .resident_entities
                 .general
                 .rows
-                .retain(|row| row.id != id as u32);
+                .iter()
+                .all(|row| row.id != id as u32)
+        {
             self.resident_entities
                 .general
                 .rows
                 .push(crate::game::general::GeneralRow {
                     id: id as u32,
-                    uuid: [0; 4],
+                    uuid: horizon_client::lan::playerdata::uuid_ints(uuid),
                     join: horizon_client::join_seq::JoinSeq::UNJOINED,
                     type_slot: slot,
                     position: at,
@@ -261,8 +264,7 @@ impl Game<'_> {
                 let at = Vec3::new(position[0], position[1], position[2]);
                 match own_kind {
                     TrackedKind::Item => {
-                        if let Some(i) =
-                            self.dropped_index.find(&self.dropped, |d| d.id, id as u32)
+                        if let Some(i) = self.dropped_index.find(&self.dropped, |d| d.id, id as u32)
                         {
                             self.dropped.update(i, |d| {
                                 d.set_position(at);
@@ -272,8 +274,7 @@ impl Game<'_> {
                         }
                     }
                     TrackedKind::FallingBlock => {
-                        if let Some(i) =
-                            self.falling_index.find(&self.falling, |f| f.id, id as u32)
+                        if let Some(i) = self.falling_index.find(&self.falling, |f| f.id, id as u32)
                         {
                             self.falling.update(i, |f| f.position = at);
                             return;

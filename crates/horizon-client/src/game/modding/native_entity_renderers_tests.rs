@@ -190,7 +190,7 @@ fn item_frame_and_glow_item_frame_resolve_to_their_own_slots() {
 }
 
 #[test]
-<fn declared_general_entity_types_resolve_to_their_catalog_slots() {
+fn declared_general_entity_types_resolve_to_their_catalog_slots() {
     let carriage_decl = mod_api::__private::GeneralEntityTypeDeclaration {
         mod_id: "create".to_owned(),
         id: "create:carriage_contraption".to_owned(),
