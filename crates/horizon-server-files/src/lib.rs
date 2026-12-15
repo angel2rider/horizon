@@ -10,6 +10,7 @@ pub mod client;
 pub mod durable;
 pub mod duration;
 pub mod eula;
+pub mod exploits;
 pub mod json;
 pub mod local_zone;
 pub mod mob_spawning;
