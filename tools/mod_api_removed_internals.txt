@@ -259,6 +259,9 @@ horizon_client::game::native_fluid_render::draw_fluid_box  #22697
 horizon_client::game::native_fluid_render::fluid_visual  #22697
 horizon_client::game::dragon::Dragon::hurt_part_from  cfg=  #22721
 horizon_client_render::gfx::MeshFacts<'_>::translucent  kind=field  #20493
+# The lazily built star mesh's flag: the mesh is uploaded in `Stars::new`, and the build hook
+# keeps its own once-only flag.
+horizon_client_render::gfx::stars::Stars::needs_mesh  #23460
 horizon_client::game::pick_entity::Game<'_>::entity_pick_result  #22774
 horizon_client::game::recipe_book::CHECK_REFRESHES  #22539
 horizon_client::game::recipe_book::CheckAnswer::refreshes  kind=field  #22539
