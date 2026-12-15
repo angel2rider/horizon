@@ -42,6 +42,18 @@ pub(super) fn star_triangles() -> Vec<[f32; 3]> {
     out
 }
 
+/// The mesh's vertex buffer (none when the hook emptied it) and vertex count.
+fn upload_mesh(device: &wgpu::Device, triangles: Vec<[f32; 3]>) -> (Option<wgpu::Buffer>, u32) {
+    let vertices = (!triangles.is_empty()).then(|| {
+        device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Stars vertex buffer"),
+            contents: bytemuck::cast_slice(&triangles),
+            usage: wgpu::BufferUsages::VERTEX,
+        })
+    });
+    (vertices, triangles.len() as u32)
+}
+
 /// Native build hook, after the stock geometry and before its one upload.
 #[inline(never)]
 pub fn native_build_stars(mesh: &mut StarMeshEdit<'_>) {
@@ -75,7 +87,9 @@ pub(super) struct Stars {
     uniform: wgpu::Buffer,
     vertices: Option<wgpu::Buffer>,
     count: u32,
-    needs_mesh: bool,
+    /// The stock mesh is uploaded in `new`; `build_stars` still runs once at the
+    /// first eligible draw, so a listener can replace or suppress it.
+    hook_pending: bool,
     use_after_solid: bool,
 }
 
@@ -179,34 +193,29 @@ impl Stars {
         let pipeline = make_pipeline("Stars", wgpu::CompareFunction::Always);
         let pipeline_after_solid =
             make_pipeline("Stars (after solid)", wgpu::CompareFunction::Equal);
+        // Upload the stock mesh now, not inside the first star draw: a renderer
+        // created by day otherwise built its geometry and buffer in the middle
+        // of the first dusk's world pass, a one-frame stutter on every load.
+        let (vertices, count) = upload_mesh(device, star_triangles());
         Self {
             pipeline,
             pipeline_after_solid,
             group,
             uniform,
-            vertices: None,
-            count: 0,
-            needs_mesh: true,
+            vertices,
+            count,
+            hook_pending: true,
             use_after_solid: false,
         }
     }
 
+    /// The `build_stars` hook over the stock mesh, run once at the first draw that
+    /// can show stars: a listener may replace the mesh uploaded in `new` or
+    /// suppress it entirely.
     fn build_mesh(&mut self, device: &wgpu::Device) {
         let mut triangles = star_triangles();
-        if listened(HookId::BuildStars) {
-            native_build_stars(&mut StarMeshEdit::new(&mut triangles));
-        }
-        if !triangles.is_empty() {
-            self.vertices = Some(
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Stars vertex buffer"),
-                    contents: bytemuck::cast_slice(&triangles),
-                    usage: wgpu::BufferUsages::VERTEX,
-                }),
-            );
-        }
-        self.count = triangles.len() as u32;
-        self.needs_mesh = false;
+        native_build_stars(&mut StarMeshEdit::new(&mut triangles));
+        (self.vertices, self.count) = upload_mesh(device, triangles);
     }
 
     /// This frame's sky rotation (camera-relative world from star space,
@@ -238,8 +247,9 @@ impl Stars {
         uploads.buffer(encoder, &self.uniform, 0, bytemuck::bytes_of(&uniform));
     }
 
-    /// Once the renderer really reaches the star stage, run the build with client setup
-    /// complete. Loading renderers never need star geometry. Both pipelines use this same mesh.
+    /// The first eligible star draw runs `build_stars` with client setup complete;
+    /// the mesh itself is already uploaded, so no listener means no work here.
+    /// Loading renderers never need star geometry. Both pipelines use this same mesh.
     pub(super) fn draw_stage(
         &mut self,
         device: &wgpu::Device,
@@ -249,8 +259,11 @@ impl Stars {
         angle_degrees: f32,
         brightness: f32,
     ) -> bool {
-        if self.needs_mesh {
-            self.build_mesh(device);
+        if self.hook_pending {
+            self.hook_pending = false;
+            if listened(HookId::BuildStars) {
+                self.build_mesh(device);
+            }
         }
         let Some(vertices) = &self.vertices else {
             return false;
