@@ -13,7 +13,6 @@ horizon-theme = { path = "../horizon-theme" }
 horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index"] }
 
 horizon-mod-host = { path = "../horizon-mod-host", default-features = false }
-horizon-pack-formats = { path = "../horizon-pack-formats" }
 
 [lints]
 workspace = true
