@@ -466,7 +466,7 @@ fn missing_deps_resolve_transitively_dependencies_first_newest_matching() {
         ),
         ("core".into(), vec![cver("1.2.0", "sha-core12", vec![])]),
     ]);
-    let plan = resolve(&[zoom, keys], &[], &[], &catalogue).unwrap();
+    let plan = resolve_plan(&[zoom, keys], &[], &[], &catalogue).unwrap();
     assert_eq!(
         plan.install,
         vec![
@@ -493,7 +493,7 @@ fn enabled_installed_satisfies_and_disabled_installed_is_turned_on() {
         minstalled("off", "2.1.0", false),
     ];
     let catalogue = FakeCatalogue(vec![]);
-    let plan = resolve(&[zoom], &home_mods, &[], &catalogue).unwrap();
+    let plan = resolve_plan(&[zoom], &home_mods, &[], &catalogue).unwrap();
     assert!(plan.install.is_empty(), "{plan:?}");
     assert_eq!(
         plan.enable,
@@ -509,7 +509,7 @@ fn enabled_installed_satisfies_and_disabled_installed_is_turned_on() {
 fn version_mismatch_unknown_and_unmatched_are_refused() {
     let zoom = |deps: Vec<Requirement>| vec![mnode("zoom", "0.1.0", deps)];
     let empty = FakeCatalogue(vec![]);
-    let err = resolve(
+    let err = resolve_plan(
         &zoom(vec![req("lib", "^1")]),
         &[minstalled("lib", "0.9.0", true)],
         &[],
@@ -520,7 +520,7 @@ fn version_mismatch_unknown_and_unmatched_are_refused() {
         err.contains("zoom requires lib ^1") && err.contains("installed version is 0.9.0"),
         "{err}"
     );
-    let err = resolve(
+    let err = resolve_plan(
         &zoom(vec![req("off", "^2")]),
         &[minstalled("off", "1.0.0", false)],
         &[],
@@ -528,10 +528,10 @@ fn version_mismatch_unknown_and_unmatched_are_refused() {
     )
     .unwrap_err();
     assert!(err.contains("installed and turned off"), "{err}");
-    let err = resolve(&zoom(vec![req("ghost", "*")]), &[], &[], &empty).unwrap_err();
+    let err = resolve_plan(&zoom(vec![req("ghost", "*")]), &[], &[], &empty).unwrap_err();
     assert!(err.contains("ghost") && err.contains("registry"), "{err}");
     let catalogue = FakeCatalogue(vec![("lib".into(), vec![cver("2.0.0", "sha", vec![])])]);
-    let err = resolve(&zoom(vec![req("lib", "^1")]), &[], &[], &catalogue).unwrap_err();
+    let err = resolve_plan(&zoom(vec![req("lib", "^1")]), &[], &[], &catalogue).unwrap_err();
     assert!(
         err.contains("no matching version") && err.contains("lib"),
         "{err}"
@@ -542,7 +542,7 @@ fn version_mismatch_unknown_and_unmatched_are_refused() {
 fn cycles_among_selected_and_through_the_registry_are_refused() {
     let a = mnode("a", "1.0.0", vec![req("b", "*")]);
     let b = mnode("b", "1.0.0", vec![req("a", "*")]);
-    let err = resolve(&[a, b], &[], &[], &FakeCatalogue(vec![])).unwrap_err();
+    let err = resolve_plan(&[a, b], &[], &[], &FakeCatalogue(vec![])).unwrap_err();
     assert!(
         err.contains("cycle") && err.contains("a -> b -> a"),
         "{err}"
@@ -552,7 +552,7 @@ fn cycles_among_selected_and_through_the_registry_are_refused() {
         "lib".into(),
         vec![cver("1.0.0", "sha-lib", vec![req("zoom", "*")])],
     )]);
-    let err = resolve(&[zoom], &[], &[], &catalogue).unwrap_err();
+    let err = resolve_plan(&[zoom], &[], &[], &catalogue).unwrap_err();
     assert!(
         err.contains("cycle") && err.contains("zoom -> lib -> zoom"),
         "{err}"
@@ -573,7 +573,7 @@ fn a_registry_pin_takes_its_exact_version_and_file_or_refuses() {
             ],
         ),
     ]);
-    let plan = resolve(&[zoom.clone()], &[], &[], &catalogue).unwrap();
+    let plan = resolve_plan(&[zoom.clone()], &[], &[], &catalogue).unwrap();
     assert_eq!(
         plan.install.last().unwrap(),
         &ResolvedDep {
@@ -597,7 +597,7 @@ fn a_registry_pin_takes_its_exact_version_and_file_or_refuses() {
         ),
         ("core".into(), vec![cver("1.2.0", "sha-wrong", vec![])]),
     ]);
-    let err = resolve(&[zoom], &[], &[], &catalogue).unwrap_err();
+    let err = resolve_plan(&[zoom], &[], &[], &catalogue).unwrap_err();
     assert!(err.contains("no matching version"), "{err}");
 }
 
@@ -609,7 +609,7 @@ fn a_second_requirement_on_the_same_dep_is_checked_against_the_pick() {
         "lib".into(),
         vec![cver("1.5.0", "sha-lib15", vec![])],
     )]);
-    let err = resolve(&[zoom, keys], &[], &[], &catalogue).unwrap_err();
+    let err = resolve_plan(&[zoom, keys], &[], &[], &catalogue).unwrap_err();
     assert!(err.contains("keys requires lib ^2"), "{err}");
 }
 
