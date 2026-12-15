@@ -741,6 +741,7 @@ mod tests {
                         spectator: false,
                         permission: 0,
                         horizon: i == 0,
+                        head_sync: false,
                         moved: false,
                         position: [0.0; 3],
                         view_distance: 10,
