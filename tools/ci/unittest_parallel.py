@@ -11,6 +11,7 @@ the stdlib imports below are already warm and only the module itself is imported
 gets a fresh `python -c` interpreter.
 """
 import argparse
+import atexit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 from pathlib import Path
@@ -121,6 +122,9 @@ def child(name, output):
             sys.stdout.flush()
             sys.stderr.flush()
         finally:
+            # os._exit skips atexit, which the subprocess path runs on its own: run it here too, so
+            # scratch folders a module made through tools.lab are removed when the child finishes.
+            atexit._run_exitfuncs()
             os._exit(code)
 
 
