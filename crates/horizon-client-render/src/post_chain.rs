@@ -669,9 +669,8 @@ impl Passes {
         view: &wgpu::TextureView,
         timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) -> &'a mut wgpu::RenderPass<'static> {
-        let shared = self.sharing && timestamp_writes.is_none() && !self.targets.bind(target);
-        if !shared {
-            self.finish();
+        let joinable = self.sharing && timestamp_writes.is_none();
+        if !self.join(target, joinable) {
             self.open = Some(
                 encoder
                     .begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -692,6 +691,21 @@ impl Passes {
             );
         }
         self.open.as_mut().expect("opened above")
+    }
+
+    /// Records `target` for a pass that can join the open one, or ends the open pass and records it
+    /// for the one that begins when it cannot. Returns whether the open pass can take the draw.
+    fn join(&mut self, target: usize, joinable: bool) -> bool {
+        if joinable && !self.targets.bind(target) {
+            return true;
+        }
+        self.finish();
+        // The next pass is the one this draw opens: record its target, unless it is timed or
+        // reads the depth it writes, which keep their own pass.
+        if joinable {
+            self.targets.bind(target);
+        }
+        false
     }
 
     /// Ends the open pass, if any: what follows begins its own.
@@ -2091,6 +2105,30 @@ mod tests {
             .collect();
         assert_eq!(words[..5], [1.0, 2.0, 3.0, 4.0, 5.0]);
         assert!(pack_block(&[Uniform::Matrix([0.0; 16]); 3]).is_err());
+    }
+
+    /// A, A, B, A begins three passes: the repeated A joins, and B and the A after it do not.
+    /// An explicit finish between two draws to A begins a fourth.
+    #[test]
+    fn passes_join_only_across_draws_to_the_same_target() {
+        let mut passes = Passes::new();
+        let begins = |passes: &mut Passes, target| !passes.join(target, true);
+        assert_eq!(
+            [1, 1, 2, 1].map(|target| begins(&mut passes, target)),
+            [true, false, true, true]
+        );
+        passes.finish();
+        assert!(begins(&mut passes, 1));
+    }
+
+    /// A timed pass, or one that reads the depth it writes, keeps its own pass and records
+    /// nothing: the draw after it begins a new one even for the same target.
+    #[test]
+    fn passes_that_cannot_share_keep_their_own() {
+        let mut passes = Passes::new();
+        assert!(!passes.join(1, true));
+        assert!(!passes.join(1, false));
+        assert!(!passes.join(1, true));
     }
 
     fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
