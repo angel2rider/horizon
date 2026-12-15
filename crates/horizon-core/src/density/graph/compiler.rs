@@ -687,7 +687,7 @@ impl DensityCompiler {
                     push_blocker(blockers, blocker.node_kind, blocker.reason);
                 }
                 let mut node = node.clone();
-                let children: Vec<FunctionId> = node.children_mut().into_iter().copied().collect();
+                let children: Vec<FunctionId> = node.children_mut().iter().copied().collect();
                 for child in children {
                     self.collect_rung2_blockers(child, visited, blockers);
                 }
