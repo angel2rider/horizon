@@ -327,6 +327,7 @@ fn packed(id: &str) -> Packed {
         version: "0.1.0".into(),
         file: PathBuf::new(),
         sha256: String::new(),
+        requirements: Vec::new(),
     }
 }
 
@@ -406,4 +407,258 @@ fn installing_records_the_origin_and_updates_follow_releases_or_the_head() {
     assert!(!java::is_enabled(&home, "zoom"));
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(source);
+}
+fn req(id: &str, text: &str) -> Requirement {
+    Requirement::new(id, text).unwrap()
+}
+
+fn mnode(id: &str, version: &str, requirements: Vec<Requirement>) -> Node {
+    Node {
+        id: id.into(),
+        version: version.into(),
+        sha256: None,
+        requirements,
+    }
+}
+
+fn minstalled(id: &str, version: &str, enabled: bool) -> InstalledMod {
+    InstalledMod {
+        id: id.into(),
+        version: version.into(),
+        enabled,
+        sha256: None,
+    }
+}
+
+struct FakeCatalogue(Vec<(String, Vec<CatalogueVersion>)>);
+
+impl Catalogue for FakeCatalogue {
+    fn versions(&self, id: &str) -> Result<Option<Vec<CatalogueVersion>>, String> {
+        Ok(self
+            .0
+            .iter()
+            .find(|(name, _)| name == id)
+            .map(|(_, versions)| versions.clone()))
+    }
+}
+
+fn cver(version: &str, sha256: &str, requirements: Vec<Requirement>) -> CatalogueVersion {
+    CatalogueVersion {
+        version: version.into(),
+        sha256: sha256.into(),
+        requirements,
+    }
+}
+
+#[test]
+fn missing_deps_resolve_transitively_dependencies_first_newest_matching() {
+    let zoom = mnode("zoom", "0.1.0", vec![req("lib", "^1"), req("keys", "*")]);
+    let keys = mnode("keys", "0.1.0", vec![]);
+    let catalogue = FakeCatalogue(vec![
+        (
+            "lib".into(),
+            vec![
+                cver("2.0.0", "sha-lib2", vec![]),
+                cver("1.5.0", "sha-lib15", vec![req("core", "^1")]),
+                cver("0.9.0", "sha-lib09", vec![]),
+            ],
+        ),
+        ("core".into(), vec![cver("1.2.0", "sha-core12", vec![])]),
+    ]);
+    let plan = resolve(&[zoom, keys], &[], &[], &catalogue).unwrap();
+    assert_eq!(
+        plan.install,
+        vec![
+            ResolvedDep {
+                id: "core".into(),
+                version: "1.2.0".into(),
+                sha256: "sha-core12".into(),
+            },
+            ResolvedDep {
+                id: "lib".into(),
+                version: "1.5.0".into(),
+                sha256: "sha-lib15".into(),
+            },
+        ]
+    );
+    assert!(plan.enable.is_empty());
+}
+
+#[test]
+fn enabled_installed_satisfies_and_disabled_installed_is_turned_on() {
+    let zoom = mnode("zoom", "0.1.0", vec![req("lib", "^1"), req("off", "^2")]);
+    let home_mods = vec![
+        minstalled("lib", "1.4.0", true),
+        minstalled("off", "2.1.0", false),
+    ];
+    let catalogue = FakeCatalogue(vec![]);
+    let plan = resolve(&[zoom], &home_mods, &[], &catalogue).unwrap();
+    assert!(plan.install.is_empty(), "{plan:?}");
+    assert_eq!(
+        plan.enable,
+        vec![TurnOn {
+            id: "off".into(),
+            version: "2.1.0".into(),
+        }]
+    );
+    assert!(plan.needs_approval());
+}
+
+#[test]
+fn version_mismatch_unknown_and_unmatched_are_refused() {
+    let zoom = |deps: Vec<Requirement>| vec![mnode("zoom", "0.1.0", deps)];
+    let empty = FakeCatalogue(vec![]);
+    let err = resolve(
+        &zoom(vec![req("lib", "^1")]),
+        &[minstalled("lib", "0.9.0", true)],
+        &[],
+        &empty,
+    )
+    .unwrap_err();
+    assert!(
+        err.contains("zoom requires lib ^1") && err.contains("installed version is 0.9.0"),
+        "{err}"
+    );
+    let err = resolve(
+        &zoom(vec![req("off", "^2")]),
+        &[minstalled("off", "1.0.0", false)],
+        &[],
+        &empty,
+    )
+    .unwrap_err();
+    assert!(err.contains("installed and turned off"), "{err}");
+    let err = resolve(&zoom(vec![req("ghost", "*")]), &[], &[], &empty).unwrap_err();
+    assert!(err.contains("ghost") && err.contains("registry"), "{err}");
+    let catalogue = FakeCatalogue(vec![("lib".into(), vec![cver("2.0.0", "sha", vec![])])]);
+    let err = resolve(&zoom(vec![req("lib", "^1")]), &[], &[], &catalogue).unwrap_err();
+    assert!(
+        err.contains("no matching version") && err.contains("lib"),
+        "{err}"
+    );
+}
+
+#[test]
+fn cycles_among_selected_and_through_the_registry_are_refused() {
+    let a = mnode("a", "1.0.0", vec![req("b", "*")]);
+    let b = mnode("b", "1.0.0", vec![req("a", "*")]);
+    let err = resolve(&[a, b], &[], &[], &FakeCatalogue(vec![])).unwrap_err();
+    assert!(
+        err.contains("cycle") && err.contains("a -> b -> a"),
+        "{err}"
+    );
+    let zoom = mnode("zoom", "0.1.0", vec![req("lib", "*")]);
+    let catalogue = FakeCatalogue(vec![(
+        "lib".into(),
+        vec![cver("1.0.0", "sha-lib", vec![req("zoom", "*")])],
+    )]);
+    let err = resolve(&[zoom], &[], &[], &catalogue).unwrap_err();
+    assert!(
+        err.contains("cycle") && err.contains("zoom -> lib -> zoom"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_registry_pin_takes_its_exact_version_and_file_or_refuses() {
+    let pin = Requirement::exact("core", "1.2.0", "sha-core-pin").unwrap();
+    let zoom = mnode("zoom", "0.1.0", vec![req("lib", "*")]);
+    let catalogue = FakeCatalogue(vec![
+        ("lib".into(), vec![cver("1.0.0", "sha-lib", vec![pin])]),
+        (
+            "core".into(),
+            vec![
+                cver("1.3.0", "sha-core-new", vec![]),
+                cver("1.2.0", "sha-core-pin", vec![]),
+            ],
+        ),
+    ]);
+    let plan = resolve(&[zoom.clone()], &[], &[], &catalogue).unwrap();
+    assert_eq!(
+        plan.install.last().unwrap(),
+        &ResolvedDep {
+            id: "lib".into(),
+            version: "1.0.0".into(),
+            sha256: "sha-lib".into(),
+        }
+    );
+    assert!(plan
+        .install
+        .iter()
+        .any(|d| d.id == "core" && d.version == "1.2.0" && d.sha256 == "sha-core-pin"));
+    let catalogue = FakeCatalogue(vec![
+        (
+            "lib".into(),
+            vec![cver(
+                "1.0.0",
+                "sha-lib",
+                vec![Requirement::exact("core", "1.2.0", "sha-core-pin").unwrap()],
+            )],
+        ),
+        ("core".into(), vec![cver("1.2.0", "sha-wrong", vec![])]),
+    ]);
+    let err = resolve(&[zoom], &[], &[], &catalogue).unwrap_err();
+    assert!(err.contains("no matching version"), "{err}");
+}
+
+#[test]
+fn a_second_requirement_on_the_same_dep_is_checked_against_the_pick() {
+    let zoom = mnode("zoom", "0.1.0", vec![req("lib", "^1")]);
+    let keys = mnode("keys", "0.1.0", vec![req("lib", "^2")]);
+    let catalogue = FakeCatalogue(vec![(
+        "lib".into(),
+        vec![cver("1.5.0", "sha-lib15", vec![])],
+    )]);
+    let err = resolve(&[zoom, keys], &[], &[], &catalogue).unwrap_err();
+    assert!(err.contains("keys requires lib ^2"), "{err}");
+}
+
+#[test]
+fn manifest_requirements_skip_optional_and_server_only_deps() {
+    let manifest = horizon_platform::mod_package::Manifest::parse(
+        "id='zoom'\nname='Zoom'\nversion='1'\napi='0.2'\ncapabilities=['registries']\n[dependencies]\nlib='^1'\nopt={version='^1',optional=true}\nsrv={version='^1',side='server'}\ncli={version='^2',side='client'}\n",
+    )
+    .unwrap();
+    let got = requirements_of(&manifest);
+    let ids: Vec<&str> = got.iter().map(|r| r.id.as_str()).collect();
+    assert_eq!(ids, ["cli", "lib"]);
+    assert_eq!(got[1].requirement.to_string(), "^1");
+}
+
+#[test]
+fn a_packed_mod_carries_its_manifest_requirements() {
+    let root = tree("packed-deps");
+    project(&root, "zoom", SHA);
+    let manifest = std::fs::read_to_string(root.join("horizon-mod.toml")).unwrap();
+    write(
+        &root.join("horizon-mod.toml"),
+        &format!("{manifest}\n[dependencies]\nlib='^1'\nopt={{version='^1',optional=true}}\n"),
+    );
+    let bundle = &find_mods(&root).unwrap()[0];
+    let packed = checked(&pack(bundle).unwrap(), &tree("packed-deps-out")).unwrap();
+    assert_eq!(packed.requirements.len(), 1);
+    assert_eq!(packed.requirements[0].id, "lib");
+    assert_eq!(packed.requirements[0].requirement.to_string(), "^1");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn installed_mods_reports_what_the_game_finds_and_what_is_on() {
+    let home = tree("installed-mods");
+    let source = tree("installed-mods-src");
+    project(&source, "zoom", SHA);
+    let bytes = pack(&find_mods(&source).unwrap()[0]).unwrap();
+    let file = home.join(INSTALLED).join("zoom.hmod");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, &bytes).unwrap();
+    write(&home.join("horizon-mods.txt"), "mod.zoom:true\n");
+    let found = installed_mods(&home);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].id, "zoom");
+    assert_eq!(found[0].version, "0.1.0");
+    assert!(found[0].enabled);
+    assert_eq!(found[0].sha256.as_deref(), Some(sha256(&bytes).as_str()));
+    fs::write(home.join("horizon-mods.txt"), "mod.zoom:false\n").unwrap();
+    assert!(!installed_mods(&home)[0].enabled);
+    fs::remove_dir_all(home).unwrap();
+    fs::remove_dir_all(source).unwrap();
 }
