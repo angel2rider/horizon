@@ -2772,6 +2772,7 @@ dependencies = [
  "horizon-guest-stack",
  "horizon-mod-host",
  "horizon-mod-package",
+ "horizon-pack-formats",
  "horizon-protocol",
  "horizon-theme",
  "horizon-world",
@@ -3206,6 +3207,19 @@ dependencies = [
  "log",
  "regex",
  "zip",
+]
+
+[[package]]
+name = "horizon-pack-formats"
+version = "0.1.0"
+dependencies = [
+ "glam",
+ "horizon-client-render",
+ "horizon-optifine",
+ "horizon-polytone",
+ "log",
+ "png",
+ "serde_json",
 ]
 
 [[package]]

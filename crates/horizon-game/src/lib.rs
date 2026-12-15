@@ -52,6 +52,8 @@ pub fn give_menu_look() {
 /// (`horizon_platform::hooks::register`) before calling it. The menus get the platform's look
 /// first ([`give_menu_look`]); the engine alone draws vanilla's neutral one.
 pub fn main() {
+    // OptiFine's and Polytone's pack formats (platform, docs/layers.md), before any pack loads.
+    horizon_pack_formats::install();
     give_menu_look();
     horizon_guest_stack::prepare_main();
     horizon_mod_host::exit_if_compile_child();
