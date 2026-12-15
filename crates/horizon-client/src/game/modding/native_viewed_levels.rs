@@ -222,8 +222,8 @@ mod tests {
             let index = (((pos[1] & 15) << 8) | ((pos[2] & 15) << 4) | (pos[0] & 15)) as usize;
             section.block_palette[usize::from(section.blocks[index])].clone()
         };
-        let own_sections = own_chunk.sections(game).unwrap();
-        let viewed_sections = viewed_chunk.sections(game).unwrap();
+        let own_sections = own_chunk.sections(&game).unwrap();
+        let viewed_sections = viewed_chunk.sections(&game).unwrap();
         // The pocket: the player's own level has stone there, the viewed one air; just above it,
         // the other way round.
         assert_eq!(block(&own_sections, POCKET), "minecraft:stone");
@@ -244,7 +244,12 @@ mod tests {
             -64
         );
         // Nine stone sections in the viewed column, y -4 to 4; one pocket in the player's own.
-        let stone = game.block_state_id("minecraft:stone").unwrap().block();
+        let stone = game
+            .block_state_id("minecraft:stone")
+            .unwrap()
+            .try_into_api()
+            .unwrap()
+            .block();
         assert_eq!(
             game.chunk_sections_with_block(viewed_chunk, stone).unwrap(),
             (-4..=4).collect::<Vec<i32>>()
