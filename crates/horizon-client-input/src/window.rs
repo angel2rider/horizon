@@ -412,6 +412,9 @@ impl FullscreenState {
         preferred: Option<VideoMode>,
         in_video_screen: bool,
     ) {
+        // Windows never enters exclusive fullscreen (see exclusive_applies), so toggling
+        // the option there changes no kind and must not re-enter the same borderless one.
+        let exclusive = exclusive_applies(exclusive, cfg!(target_os = "windows"));
         let request = self.request(wanted);
         let reapply = self.set_exclusive(exclusive);
         self.set_preferred_mode(preferred);
@@ -632,9 +635,21 @@ pub fn settle_created_fullscreen(window: &winit::window::Window, fullscreen: boo
     }
 }
 
+/// Whether an exclusive fullscreen request enters exclusive fullscreen.
+///
+/// On Windows it does not: winit implements exclusive fullscreen there with the always-on-top
+/// window level, so the game window stays above every ordinary window and no other app can be
+/// raised over it, only the Alt+Tab menu above it (#18381). Borderless fullscreen covers the
+/// monitor without that level, so other apps can come to the front over the game. Elsewhere the
+/// option keeps vanilla's meaning: exclusive takes a video mode, borderless the desktop's.
+pub fn exclusive_applies(exclusive: bool, windows: bool) -> bool {
+    exclusive && !windows
+}
+
 /// `Window.applyFullscreen`: the fullscreen the window asks for. Exclusive fullscreen takes
 /// `Monitor.getPreferredVideoMode` (the preferred mode if the monitor has it, else the desktop
-/// mode); a monitor with no usable mode falls back to borderless, as vanilla does.
+/// mode); a monitor with no usable mode falls back to borderless, as vanilla does. On Windows an
+/// exclusive request is borderless instead (see `exclusive_applies`).
 pub fn fullscreen_request(
     window: &winit::window::Window,
     exclusive: bool,
@@ -644,7 +659,7 @@ pub fn fullscreen_request(
     let monitor = window
         .current_monitor()
         .or_else(|| window.primary_monitor());
-    if !exclusive {
+    if !exclusive_applies(exclusive, cfg!(target_os = "windows")) {
         return Fullscreen::Borderless(monitor);
     }
     let Some(monitor) = monitor else {
@@ -830,6 +845,16 @@ mod tests {
         assert!(decode_icon(b"not a png").is_none());
     }
 
+    #[test]
+    fn an_exclusive_request_never_grabs_the_display_on_windows() {
+        // #18381: winit's Windows exclusive fullscreen is marked always-on-top, so no other
+        // app can be raised over the game; Windows fullscreen stays borderless instead, while
+        // elsewhere an exclusive request still takes a video mode.
+        assert!(!exclusive_applies(true, true));
+        assert!(!exclusive_applies(false, true));
+        assert!(exclusive_applies(true, false));
+        assert!(!exclusive_applies(false, false));
+    }
     #[test]
     fn exclusive_fullscreen_reapplies_only_while_fullscreen_is_requested() {
         let mut f = FullscreenState::new(false);
