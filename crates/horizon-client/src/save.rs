@@ -4152,7 +4152,7 @@ impl SaveDir {
             })?;
         if !far
             && self.trusted_fluid_load
-            && let BackendChunk::Chunk(chunk) = &chunk
+            && let Some(BackendChunk::Chunk(chunk)) = &chunk
         {
             intern_chunk_fluids(chunk);
         }
