@@ -167,6 +167,16 @@ class OwnRunnerTests(unittest.TestCase):
         # Never skipped: GitHub counts a skipped required check as passed.
         self.assertIn("if: always()", ci["verify"])
 
+    def test_automatic_pr_parity_queues_only_with_a_game_runner(self):
+        # No repository runner advertises horizon-game now (#21695): an automatic parity job (a harness change, no
+        # label) would wait a day for one and fail. It queues only with SELF_HOSTED_PARITY=true; a run-parity or
+        # frame-identity label (parity-scope's explicit) still queues it on purpose.
+        ci = dict(jobs((WORKFLOWS / "ci.yml").read_text()))
+        self.assertIn("explicit:", ci["parity-scope"])
+        self.assertIn("needs.parity-scope.outputs.run == 'true'", ci["parity"])
+        self.assertIn("vars.SELF_HOSTED_PARITY == 'true'", ci["parity"])
+        self.assertIn("needs.parity-scope.outputs.explicit == 'true'", ci["parity"])
+
     def test_forks_reach_only_the_checks_runners(self):
         # An approved fork's pull request ending in 0 runs on horizon-checks like this repository's own (GitHub's
         # 20-job pool is not the only place it may wait). Never the light runners: every light job that a pull request
