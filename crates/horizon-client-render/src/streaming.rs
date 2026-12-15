@@ -1083,6 +1083,16 @@ pub struct Streaming {
     mesh_columns_scratch: Vec<((i32, i32), SectionMask)>,
     /// The mesh jobs an update makes, queued together (`submit_mesh_candidates`).
     mesh_jobs_scratch: Vec<Queued>,
+    /// Per-sweep scratch retained across sweeps, cleared at each use: the
+    /// far set whose pending sections a sweep forgets, and the far protos
+    /// it drops. Rebuilt fresh, the set's table was allocated and zeroed
+    /// every sweep.
+    far_set_scratch: FxHashSet<(i32, i32)>,
+    far_protos_scratch: Vec<(i32, i32)>,
+    /// The `waits_for` answers kept for one decoration pass
+    /// (`complete_commit`), retained across passes and cleared at the
+    /// start of each: the table was allocated and zeroed every pass.
+    decorate_wait_scratch: FxHashMap<(i32, i32), bool>,
     sequence: u64,
     pub center: (i32, i32),
     /// The view distance around `center`; below 0, no area there (a dedicated
@@ -1809,6 +1819,9 @@ impl Streaming {
             mesh_candidates_scratch: Vec::new(),
             mesh_columns_scratch: Vec::new(),
             mesh_jobs_scratch: Vec::new(),
+            far_set_scratch: Default::default(),
+            far_protos_scratch: Vec::new(),
+            decorate_wait_scratch: Default::default(),
             sequence: 0,
             center: (0, 0),
             radius: 8,
@@ -2710,7 +2723,9 @@ impl Streaming {
                     self.light_snapshots.remove(key);
                     world.dirty_sections.take_column(key.0, key.1);
                 }
-                let far_set: FxHashSet<(i32, i32)> = far.iter().copied().collect();
+                let mut far_set = std::mem::take(&mut self.far_set_scratch);
+                far_set.clear();
+                far_set.extend(far.iter().copied());
                 forget_pending_sections(
                     &mut self.meshing,
                     &mut self.compile_started,
@@ -2718,12 +2733,16 @@ impl Streaming {
                     &far_set,
                     world.layout().sections() as i32,
                 );
+                self.far_set_scratch = far_set;
             }
             // A column whose generation failed is asked for again only once it
             // is wanted again: the sweep drops the mark when neither the area
             // nor a forced chunk's generation ring asks for the column, so the
             // next request is a retry and not a per-frame one.
-            let wanted: FxHashSet<(i32, i32)> = {
+            // Retained in place (taken out so `ranges` can borrow the
+            // streamer): rebuilding the set dropped its table every sweep.
+            let mut failed = std::mem::take(&mut self.failed);
+            {
                 let ranges = self.ranges();
                 let decorates = self.decorates;
                 let reach = if decorates {
@@ -2731,39 +2750,39 @@ impl Streaming {
                 } else {
                     FORCED_FEATURES_RING
                 };
-                self.failed
-                    .iter()
-                    .copied()
-                    .filter(|&(x, z)| {
-                        ranges.requested(x, z, decorates) || ranges.forced_within(x, z, reach)
-                    })
-                    .collect()
-            };
-            self.failed = wanted;
+                failed.retain(|&(x, z)| {
+                    ranges.requested(x, z, decorates) || ranges.forced_within(x, z, reach)
+                });
+            }
+            self.failed = failed;
             // Drop far proto chunks that are not checked out.
             if !self.protos.is_empty() {
+                // Taken out before `ranges` borrows the streamer.
+                let mut far = std::mem::take(&mut self.far_protos_scratch);
                 let (center, r4) = (self.center, i64::from(self.radius + 4));
                 let ranges = self.ranges();
-                let far: Vec<(i32, i32)> = self
-                    .protos
-                    .iter()
-                    .filter(|&(&(x, z), p)| {
-                        p.is_some()
-                            && (self.radius < 0
-                                || i64::from(x - center.0).pow(2) + i64::from(z - center.1).pow(2)
-                                    > r4 * r4)
-                            && !ranges.in_extra(x, z, 4)
-                            && !ranges.in_band(x, z, 4)
-                            && !ranges.forced_within(x, z, FORCED_TERRAIN_RING)
-                    })
-                    .map(|(k, _)| *k)
-                    .collect();
+                far.clear();
+                far.extend(
+                    self.protos
+                        .iter()
+                        .filter(|&(&(x, z), p)| {
+                            p.is_some()
+                                && (self.radius < 0
+                                    || i64::from(x - center.0).pow(2)
+                                        + i64::from(z - center.1).pow(2)
+                                        > r4 * r4)
+                                && !ranges.in_extra(x, z, 4)
+                                && !ranges.in_band(x, z, 4)
+                                && !ranges.forced_within(x, z, FORCED_TERRAIN_RING)
+                        })
+                        .map(|(k, _)| *k),
+                );
                 if !far.is_empty() {
                     self.generation_scan.invalidate();
                     // Those decoration wrote to are saved first (see
                     // `ChunkGenerator::save_protos`), and dropped once back.
                     let written = drop_unsaved_protos(
-                        far,
+                        &far,
                         &mut self.written,
                         &mut self.protos,
                         &mut self.light_views,
@@ -2775,6 +2794,7 @@ impl Streaming {
                         proto_saves = self.checkout_protos(written);
                     }
                 }
+                self.far_protos_scratch = far;
             }
         }
         hz_laps.lap("st_sweep");
@@ -2955,7 +2975,10 @@ impl Streaming {
                 // the pass (nothing it reads changes in it but `decorated`, which
                 // updates the entry). Without it, scheduling at render distance 32
                 // took most of the thread that runs it while the world loaded.
-                let waiting: std::cell::RefCell<FxHashMap<(i32, i32), bool>> = Default::default();
+                let mut wait_cache = std::mem::take(&mut self.decorate_wait_scratch);
+                wait_cache.clear();
+                let waiting: std::cell::RefCell<FxHashMap<(i32, i32), bool>> =
+                    std::cell::RefCell::new(wait_cache);
                 while let Some(std::cmp::Reverse((_, x, z))) = wanted.pop() {
                     if self.decorating >= workers * 2 * scale {
                         break;
@@ -3012,6 +3035,7 @@ impl Streaming {
                         .extend(finals.iter().map(|(i, _)| keys[*i]));
                     self.submit(Some((x, z)), 1, Job::Decorate(x, z, region, finals));
                 }
+                self.decorate_wait_scratch = waiting.into_inner();
             }
         }
         hz_laps.lap("st_decorate");
@@ -3482,6 +3506,9 @@ impl Streaming {
         self.gone_scratch.shrink_to_fit();
         self.mesh_candidates_scratch.shrink_to_fit();
         self.mesh_columns_scratch.shrink_to_fit();
+        self.far_set_scratch.shrink_to_fit();
+        self.far_protos_scratch.shrink_to_fit();
+        self.decorate_wait_scratch.shrink_to_fit();
         self.light_log.shrink_to_fit();
     }
     /// Save what generation holds outside the world: the proto chunks
@@ -5036,7 +5063,7 @@ fn submit_mesh_candidates(
 /// Drop unsaved far proto chunks and clear their `decorated` markers when they
 /// are neither finishing nor resident, returning those that must be saved first.
 fn drop_unsaved_protos(
-    far: Vec<(i32, i32)>,
+    far: &[(i32, i32)],
     written: &mut FxHashSet<(i32, i32)>,
     protos: &mut FxHashMap<(i32, i32), Option<Proto>>,
     light_views: &mut FxHashMap<(i32, i32), Arc<Chunk>>,
@@ -5045,7 +5072,7 @@ fn drop_unsaved_protos(
     world: &World,
 ) -> Vec<(i32, i32)> {
     let mut to_save = Vec::new();
-    for key in far {
+    for &key in far {
         if written.remove(&key) {
             to_save.push(key);
         } else {
@@ -6200,7 +6227,7 @@ mod tests {
         let finishing = FxHashSet::from_iter([(12, 0)]);
 
         let to_save = drop_unsaved_protos(
-            vec![(10, 0), (11, 0), (12, 0)],
+            &[(10, 0), (11, 0), (12, 0)],
             &mut written,
             &mut protos,
             &mut light_views,
