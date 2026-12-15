@@ -115,6 +115,14 @@ Apache-2.0, MPL-2.0, LGPL-3.0 or LGPL-2.1-or-later. It keeps its copyright line 
 in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Code under the GPL or the AGPL can't go in: it would put all of
 Horizon under that licence. If you aren't sure, ask on Discord first.
 
+Shader-pack and other clean-room rendering work is stricter than the rule above.
+[docs/cleanroom/README.md](docs/cleanroom/README.md) lists the only sources the spec and implementation teams may
+read, and neither team may read the source or binaries of Iris, OptiFine, Oculus, Canvas, Sodium or any other
+loader or renderer — including third-party rendering projects whose licences have only been checked, not cleared
+as references ([#24591](https://github.com/horizon-rust/horizon/issues/24591)). A compatible licence and a notice
+in `THIRD_PARTY_NOTICES.md` do not clear a reference's provenance. If your work seems to need a rendering
+reference that the clean-room rules do not list, do not read it: ask on the issue first.
+
 ## Before asking for review
 
 Run the self-check and paste the block it prints into your pull request:

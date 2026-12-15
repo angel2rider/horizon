@@ -208,6 +208,10 @@ pull requests switch each client over.
 - **Approving pipeline changes** (rare): a pull request touching a file in `.github/CODEOWNERS`.
 - **Holding releases back or speeding one up**, from his phone if he likes. Label an issue `release-blocker` to
   hold every release until it is closed; label a pull request `release-now` to release it as soon as it merges.
+- **Deciding which third-party rendering code may be used as a reference** ([#24591](https://github.com/horizon-rust/horizon/issues/24591)):
+  until Ludovic records an answer in the [clean-room rules](cleanroom/README.md#third-party-rendering-references),
+  nobody reads the code of the candidate rendering projects named there. Checking a project's licence does not
+  establish the provenance of its code, so a licence check alone clears nothing.
 - **Creating the GitHub App**: one link, "Create GitHub App", then "Install". His login, his clicks.
 - **Fork pull requests**: their checks run only after a maintainer approves them, and they run on the Mac mini only
   after a maintainer has read them and added `run-parity`.

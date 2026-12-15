@@ -36,6 +36,67 @@ recommendation is yes, because they describe the language, not any loader.
 Running another loader to look at a pack's output is not part of this process. If a comparison with real output is
 needed, the spec team records the observation (what was seen, with which pack and settings) in a new spec revision.
 
+## Third-party rendering references
+
+The "Never" row above is the current rule, read literally, for both teams: no source or binaries of Iris,
+OptiFine, Oculus, Canvas, Sodium or **any other loader or renderer**, and no "how X does it" answer built from
+code. That includes independent rendering engines, however they are licensed, until Ludovic records a different
+rule in this file. The allowed references today are only the ones the table above lists: public documentation of
+the pack format for pack authors; the GLSL and OpenGL specifications (the implementation team may read the Khronos
+specifications directly, per "Orchestrator decisions" below); packs' own `.properties` and `.lang` files and
+folder layout; Minecraft 26.3; and, for the implementation team, wgpu and naga documentation, Horizon's code
+outside the removed shader feature, and shader packs run in Horizon as black boxes.
+
+[#24591](https://github.com/horizon-rust/horizon/issues/24591) asks whether some other rendering projects could be
+used as references after a licence and provenance check. For that issue only the licences and descriptive
+documents (README and licence files) were read; **no code of these projects was opened, and no provenance audit
+has been done**:
+
+| Project | Licence as checked for #24591 | Open points |
+|---|---|---|
+| Luanti | Code LGPL-2.1-or-later | Media under separate licences |
+| kajiya | MIT OR Apache-2.0, at the user's choice | None on the licence |
+| Terasology | Engine Apache-2.0, art CC BY 4.0 | Modules to check one by one |
+| Flywheel | MIT (`LICENSE.md` on branch `1.20.1/dev`) | None on the licence |
+| Veil, Satin, VulkanMod, Lodestone | LGPL v3 text on the branches named in #24591 | "only" or "or later" not established |
+| Distant Horizons | LGPL-3.0-only per `license_header.txt`, with `LICENSE.LESSER.txt` | `LICENSE.txt` holds the GPLv3 text the LGPL incorporates; that alone does not make the project plain GPL |
+
+Nothing above clears any of these projects as a reference. A licence that Horizon could accept for code taken in
+(see "Licence" in [CONTRIBUTING.md](../../CONTRIBUTING.md): a compatible licence, the copyright line and licence
+notice kept, and an entry in `THIRD_PARTY_NOTICES.md`) is necessary for taking code in, but it says nothing about
+where a project's own code came from. Compatibility with Iris or Sodium neither proves that a project copied
+forbidden code nor rules it out. Iris, OptiFine, Oculus, Canvas, Sodium, and derivatives that copy their code stay
+excluded either way, and an audit would not read their sources or binaries. An audit can document its limits; it
+cannot guarantee that no copy exists anywhere. Adding a notice or attribution cannot cure copied code or a
+forbidden provenance.
+
+Until Ludovic answers #24591, therefore:
+
+- Do not read the code of the projects above, or of any other loader or renderer, to inform Horizon's general
+  renderer or the clean-room implementation — and do not pass architectural recommendations drawn from such code
+  to either team, even without excerpts. Paraphrasing is still "how X does it".
+- Treat reading such code as reading forbidden material. Under the rules above, a session that has read forbidden
+  material is disqualified for both teams, and nobody moves between teams. That includes a mixed session that read
+  both outside references and Horizon material: do not hand its material (for example the private guide described
+  in #24591) to the project or to either team unless Ludovic agrees.
+- If shader-pack or other clean-room work seems to need a rendering reference that is not listed above, stop
+  before reading it and ask in the issue instead. Reviewers of the implementation follow the same "never" list,
+  and each implementation MR keeps the input manifest described below, so what was read stays checkable.
+- Outside the clean-room teams, do not rely on #24591 as clearing these projects either: ask before using one to
+  inform rendering work.
+
+The questions in #24591 are still open and this section does not answer them: whether an independent session
+outside both teams may audit a candidate and which restrictions then apply to it; whether components that pass an
+audit may inform only the general renderer or also the clean-room implementation; whether architectural
+recommendations may be passed on without excerpts; who may audit a mixed session's material, and to which team it
+may be passed; and the shader-pack product questions (whether `IRIS_FEATURE_*` should stay wholly undefined — the
+current orchestrator decision below — or be defined for supported features only, still without `IS_IRIS` or
+`IRIS_VERSION`; whether `MC_GL_VERSION` / `MC_GLSL_VERSION` should move from 330 to 430 or 460; whether decisions
+tuned against another loader run as a black box should be recorded in `decisions.md` as "to be re-justified" or
+redone from the spec; and whether a pack requiring an unsupported feature is refused, as the spec says for
+`iris.features.required`, or loaded with a warning). When Ludovic decides, the answer is recorded under
+"Orchestrator decisions" below, and only then changes this section.
+
 ## Workflow
 
 1. **Spec.** The spec team writes `shader-packs-spec.md`, tags each statement with its source, and lists in section 9
