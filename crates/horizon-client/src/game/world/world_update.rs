@@ -93,6 +93,12 @@ impl Game<'_> {
         let enabled = in_world && self.far_terrain_choice().0 > 0;
         if !enabled {
             if self.lod.is_some() || self.lod_source_attempted {
+                // Turning far terrain off drops its tiles here, not through
+                // `Lod::removed`: that drop is the unload the pending
+                // release waits to go quiet after (#19332).
+                if self.release_when_settled && self.lod.is_some() {
+                    self.release_last_unload = Some(Instant::now());
+                }
                 self.clear_lod();
             }
             if in_world {
@@ -606,6 +612,7 @@ impl Game<'_> {
             if release_due && !arriving && !meshing && !sampling {
                 self.release_when_settled = false;
                 self.release_last_unload = None;
+                renderer.release_settled_memory();
                 self.streaming.shrink_to_fit();
                 self.pending_uploads.shrink_to_fit();
                 horizon_threads::release_everywhere();
@@ -644,7 +651,14 @@ impl Game<'_> {
                 let meshes = horizon_client::spans::time("lod_update", || {
                     lod.update(camera, detail, lod_distance, covered, lod_aim)
                 });
-                renderer.queue_lods(meshes, lod.removed(), lod.take_cutout());
+                let removed = lod.removed();
+                // Far tiles leaving are this shrink's unload, as a column
+                // leaving is a render distance shrink's (`release_settled`,
+                // #19332): a LOD-only shrink arms no column unload.
+                if self.release_when_settled && !removed.is_empty() {
+                    self.release_last_unload = Some(now);
+                }
+                renderer.queue_lods(meshes, removed, lod.take_cutout());
                 // A finished job can hold hundreds of tiles: spread them
                 // over frames rather than stall one.
                 horizon_client::spans::time("lod_upload", || {

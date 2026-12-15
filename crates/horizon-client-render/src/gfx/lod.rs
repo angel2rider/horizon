@@ -142,6 +142,15 @@ impl TakenColumns {
 }
 
 impl LodTracker {
+    /// Gives back the capacity a larger far view grew the sets to but the
+    /// tiles that left no longer use (`Renderer::release_settled_memory`,
+    /// #19332).
+    pub(super) fn shrink_to_fit(&mut self) {
+        self.dying.shrink_to_fit();
+        self.previous.shrink_to_fit();
+        self.unshown.shrink_to_fit();
+    }
+
     pub(super) fn clear(&mut self) {
         self.dying.clear();
         self.previous.clear();
@@ -900,6 +909,101 @@ mod tests {
             previous: None,
             cull_slot: id,
         }
+    }
+
+    /// The settled release (`Renderer::release_settled_memory`, #19332): tiles
+    /// that left give their maps' room back, tiles that stay stay findable.
+    #[test]
+    fn shrink_gives_back_the_capacity_tiles_that_left_grew() {
+        let start = Instant::now();
+        let mut lods = Tiles::default();
+        for i in 0..2000u32 {
+            lods.insert(
+                TileKey {
+                    x: i as i32,
+                    z: 0,
+                    level: 0,
+                },
+                whole_tile(i, Some(start)),
+            );
+            lods.insert(
+                TileKey {
+                    x: i as i32,
+                    z: 0,
+                    level: 4,
+                },
+                whole_tile(i, Some(start)),
+            );
+        }
+        for i in 1..2000i32 {
+            lods.remove(&TileKey {
+                x: i,
+                z: 0,
+                level: 0,
+            });
+            lods.remove(&TileKey {
+                x: i,
+                z: 0,
+                level: 4,
+            });
+        }
+        let cleared = lods.heap_bytes();
+        lods.shrink_to_fit();
+        let shrunk = lods.heap_bytes();
+        assert!(
+            shrunk * 4 < cleared,
+            "removing tiles keeps the maps' capacity ({cleared}), shrinking gives it back ({shrunk})"
+        );
+        assert!(
+            lods.get(&TileKey {
+                x: 0,
+                z: 0,
+                level: 0
+            })
+            .is_some()
+        );
+        assert!(
+            lods.get(&TileKey {
+                x: 0,
+                z: 0,
+                level: 4
+            })
+            .is_some()
+        );
+        assert!(
+            lods.get(&TileKey {
+                x: 1,
+                z: 0,
+                level: 0
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn tracker_shrink_gives_back_the_capacity_tiles_that_left_grew() {
+        let mut tracker = LodTracker::default();
+        for i in 0..1000i32 {
+            tracker.mark_dying(TileKey {
+                x: i,
+                z: 0,
+                level: 0,
+            });
+        }
+        for i in 1..1000i32 {
+            tracker.remove(&TileKey {
+                x: i,
+                z: 0,
+                level: 0,
+            });
+        }
+        let peak = tracker.dying.capacity();
+        tracker.shrink_to_fit();
+        assert!(
+            tracker.dying.capacity() < peak,
+            "removing tiles keeps the sets' capacity ({peak}), shrinking gives it back"
+        );
+        assert_eq!(tracker.dying.len(), 1, "the tile that stayed stays tracked");
     }
 
     #[test]

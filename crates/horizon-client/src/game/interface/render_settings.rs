@@ -215,6 +215,15 @@ impl Game<'_> {
             self.release_last_unload = None;
             horizon_threads::release_everywhere();
         }
+        // A LOD distance that went down frees the peak far view's tiles the
+        // same way: arm the settled release (`update_world` records the tile
+        // removals as its unloads, #19332).
+        let far = self.far_terrain_choice().0;
+        if far < self.applied_far_distance {
+            self.release_when_settled = true;
+            horizon_threads::release_everywhere();
+        }
+        self.applied_far_distance = far;
         self.audio.master = self.settings.master_volume;
         self.audio
             .set_directional_audio(self.settings.directional_audio());
