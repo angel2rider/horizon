@@ -277,7 +277,7 @@ For mods that run where the world is simulated: a dedicated server, a LAN host, 
   is done (its payments taken). The player's state is swapped in, so `host.players().acting_player` names
   them. Unlike `player_trade`, which is heard once per click with no offer. `MerchantRef` operations that
   conflict with an active menu operation are refused.
-- **`player_shield_disable(player, name, ticks, cancel)` (version 2)**: a blocked melee hit disabled the server player’s shield for `ticks` ticks. It fires just before the cooldown is set: change `ticks` to lengthen or shorten the stun window (0 starts no cooldown), or set `cancel` (return `Flow::Cancel`) to skip starting it. Version 1 was listen-only.
+- **`player_shield_disable(player, name, ticks)`**: a blocked melee hit disabled the server player’s shield for `ticks` ticks. It fires just before the cooldown is set.
 - **`player_loom_pattern_select(player, name, pattern)`**: a server player selected loom pattern button `pattern`, after the menu accepted it.
 - **`player_name_entity(player, name, entity_id, entity_name)`**: a server player used a named name tag on a mob, after it became persistent and was named.
 - **`player_open_sign(player, name, pos, front)`**: a server player opened the sign editor at `pos` for the front or back side, after the editor state was made.
@@ -2591,7 +2591,7 @@ registration path.
 
 - A server player about to shear a sheep, mooshroom, snow golem or bogged. `off_hand` says which hand holds the shears; set `cancel` to leave the mob and tool unchanged.
 
-- A server player's shield was disabled by a blocked melee hit: `player_shield_disable(player, name, ticks, cancel)` fires immediately before the shield cooldown is set. Change `ticks` or cancel it to override the stun window; the raised item still stops being used.
+- A server player's shield was disabled by a blocked melee hit: `player_shield_disable(player, name, ticks)` fires immediately before the shield cooldown is set.
 
 - A server player selected stonecutter recipe button `recipe`, after the menu accepted it: `player_stonecutter_recipe_select(player, name, recipe)`.
 

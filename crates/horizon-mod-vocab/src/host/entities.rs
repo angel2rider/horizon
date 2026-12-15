@@ -987,10 +987,11 @@ pub trait EntitiesBackendMut {
     fn entity_set_invulnerable_time(&mut self, entity: EntityRef, ticks: i32) -> bool;
     /// Side: server.
     /// Sets `LivingEntity.hurtTime`, the write side of `entity_hurt_time`:
-    /// how long the red hurt flash (and the hurt animation it drives) runs.
-    /// A negative count is 0, as vanilla's countdown only runs above 0.
-    /// False where the entity is gone or keeps no such timer, and on a
-    /// client.
+    /// how long the red hurt flash and the hurt animation it drives run. It
+    /// does not set a player's separate camera-tilt timer
+    /// (`hurt_animation_time`). A negative count is 0, as vanilla's
+    /// countdown only runs above 0. False where the entity is gone or keeps
+    /// no such timer, and on a client.
     #[access(WorldOnly)]
     fn entity_set_hurt_time(&mut self, entity: EntityRef, ticks: i32) -> bool;
     /// `Entity.hurtServer(level, source, amount)` of `amount` from a source

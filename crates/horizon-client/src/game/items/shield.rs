@@ -331,31 +331,32 @@ impl Game<'_> {
             0
         };
         if ticks > 0 {
-            // player_shield_disable (version 2): a listener may change the
-            // stun window's ticks or cancel the cooldown outright; with no
-            // listener both writes are the identity, as before.
+            if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone())
+            {
+                self.native_player_shield_disable(player, &name, ticks);
+            }
+            // player_shield_disable_v2: a listener may change the stun
+            // window's ticks or cancel the cooldown outright; with no
+            // listener both writes are the identity.
             let mut cancel = false;
             if let (Some(player), Some(name)) = (self.lan_acting_uuid, self.lan_acting_name.clone())
             {
-                self.native_player_shield_disable(player, &name, &mut ticks, &mut cancel);
+                self.native_player_shield_disable_v2(player, &name, &mut ticks, &mut cancel);
             }
+            // Both cooldown stores hold a signed count, so the window a
+            // listener wrote is one representable duration.
+            let ticks = ticks.min(i32::MAX as u32);
             let used = self
                 .using
                 .and_then(|(slot, _)| self.stack_in(slot))
                 .cloned();
             let item = used.as_ref().map(|stack| stack.item.clone());
-            if !cancel && ticks > 0 {
-                if let (Some(player), Some(name), Some(item)) =
+            if !cancel
+                && ticks > 0
+                && let (Some(player), Some(name), Some(item)) =
                     (self.lan_acting_uuid, self.lan_acting_name.clone(), item)
-                {
-                    self.native_player_item_cooldown(
-                        player,
-                        &name,
-                        &item,
-                        ticks as i32,
-                        &mut cancel,
-                    );
-                }
+            {
+                self.native_player_item_cooldown(player, &name, &item, ticks as i32, &mut cancel);
             }
             if !cancel && ticks > 0 {
                 self.shield_cooldown = ticks;
@@ -463,9 +464,10 @@ mod durability_tests {
         });
     }
 
-    /// #19578: `player_shield_disable` (version 2) lets a listener shorten
-    /// or cancel the shield stun window; with no listener the vanilla ticks
-    /// stand. Either way the raised item stops being used.
+    /// #19578: `player_shield_disable_v2` lets a listener shorten or
+    /// cancel the shield stun window, and a window past the signed cooldown
+    /// is clamped; with no listener the vanilla ticks stand. Either way the
+    /// raised item stops being used.
     #[test]
     #[ignore = "daily"]
     fn shield_disable_listener_changes_or_cancels_the_cooldown() {
@@ -475,15 +477,19 @@ mod durability_tests {
         struct Probe(Arc<Mutex<Vec<u32>>>, u8);
         #[mod_api::__subscriptions]
         impl Hooks for Probe {
-            fn player_shield_disable(
+            fn player_shield_disable_v2(
                 &self,
                 _host: &mut dyn mod_api::ServerHost,
-                event: &mut mod_api::PlayerShieldDisableEvent<'_>,
+                event: &mut mod_api::PlayerShieldDisableV2Event<'_>,
             ) -> Flow {
                 self.0.lock().unwrap().push(event.ticks);
                 match self.1 {
                     1 => {
                         event.ticks = 3;
+                        Flow::Continue
+                    }
+                    3 => {
+                        event.ticks = u32::MAX;
                         Flow::Continue
                     }
                     _ => Flow::Cancel,
@@ -530,7 +536,7 @@ mod durability_tests {
             assert!(cooldown > 0, "vanilla ticks with no listener: {cooldown}");
         });
 
-        for (action, expected) in [(1u8, 3u32), (2u8, 0u32)] {
+        for (action, expected) in [(1u8, 3u32), (2u8, 0u32), (3u8, i32::MAX as u32)] {
             let heard = Arc::new(Mutex::new(Vec::new()));
             let mods: mod_api::Mods = vec![ModEntry::new(
                 "probe",
