@@ -38,6 +38,7 @@ pub mod level_mods;
 mod respawn;
 mod section_nbt;
 mod writes;
+pub use writes::WriteFenced;
 use writes::{Outstanding, Writer};
 
 use crate::{
@@ -2596,18 +2597,50 @@ pub fn load_light(tag: &Tag, chunk: &mut Chunk, sky_light: bool) {
         return;
     };
     let mut layers: Vec<(Option<&[u8]>, Option<&[u8]>)> = vec![(None, None); chunk.sections.len()];
+    // One pass over each section's entries instead of a `Tag::get` per key:
+    // `get` rebuilds the key in a thread-local buffer and searches the
+    // section's map, three times over for the same handful of entries. The
+    // three keys have distinct lengths, so length picks the candidate and
+    // the units only have to match that one key's bytes.
+    let key_is = |units: &[u16], key: &str| {
+        units.len() == key.len()
+            && units
+                .iter()
+                .zip(key.bytes())
+                .all(|(&unit, byte)| unit == u16::from(byte))
+    };
     for section in sections {
-        let Some(y) = number(section.get("Y")) else {
+        let Tag::Compound(entries) = section else {
+            continue;
+        };
+        let (mut y, mut sky, mut block) = (None, None, None);
+        for (key, value) in entries {
+            match key.0.len() {
+                1 if key_is(&key.0, "Y") => y = number(Some(value)),
+                8 if key_is(&key.0, "SkyLight") => {
+                    if let Tag::ByteArray(a) = value
+                        && a.len() == 2048
+                    {
+                        sky = Some(&a[..]);
+                    }
+                }
+                10 if key_is(&key.0, "BlockLight") => {
+                    if let Tag::ByteArray(a) = value
+                        && a.len() == 2048
+                    {
+                        block = Some(&a[..]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(y) = y else {
             continue;
         };
         let Some(si) = chunk.section_index(y as i32 * 16) else {
             continue;
         };
-        let layer = |name: &str| match section.get(name) {
-            Some(Tag::ByteArray(a)) if a.len() == 2048 => Some(&a[..]),
-            _ => None,
-        };
-        layers[si] = (layer("SkyLight"), layer("BlockLight"));
+        layers[si] = (sky, block);
     }
     // A saved layer is already the resident `Light::Sky`/`Light::Block`
     // layer: byte `i` holds block `2i` in its low nibble and `2i + 1` in its
@@ -2615,7 +2648,17 @@ pub fn load_light(tag: &Tag, chunk: &mut Chunk, sky_light: bool) {
     // uniform; only then is the whole section one value.
     let uniform_layer = |layer: &[u8]| {
         let first = layer[0];
-        (first & 15 == first >> 4 && layer.iter().all(|&v| v == first)).then_some(first & 15)
+        if first & 15 != first >> 4 {
+            return None;
+        }
+        // Eight bytes at a time against the first byte repeated: a uniform
+        // layer (the common case) scans 256 words instead of 2048 bytes.
+        let pattern = u64::from_ne_bytes([first; 8]);
+        let (words, _) = layer.as_chunks::<8>();
+        words
+            .iter()
+            .all(|&w| u64::from_ne_bytes(w) == pattern)
+            .then_some(first & 15)
     };
     let copy_layer = |layer: &[u8]| {
         let mut out = Box::new([0u8; 2048]);
@@ -4450,6 +4493,14 @@ impl SaveDir {
         Err(error)
     }
     fn save_poi(&self, chunks: &[Arc<Chunk>], wait: bool) -> Result<()> {
+        self.save_poi_fenced(chunks, wait, None)
+    }
+    fn save_poi_fenced(
+        &self,
+        chunks: &[Arc<Chunk>],
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
         let Some(tables) = self.tables.get() else {
             return Ok(());
         };
@@ -4477,7 +4528,7 @@ impl SaveDir {
                 )
             })
             .collect();
-        self.queue(Folder::Poi, records, wait)
+        self.queue_fenced(Folder::Poi, records, wait, fence)
     }
     /// `save` on the writer thread: returns before the files are written;
     /// loads see the chunks meanwhile.
@@ -4486,6 +4537,17 @@ impl SaveDir {
         chunks: &[Arc<Chunk>],
         registry: &'static BlockRegistry,
         biomes: &Arc<Biomes>,
+    ) -> Result<usize> {
+        self.save_later_fenced(chunks, registry, biomes, None)
+    }
+    /// `save_later` gated by an optional region-abandonment fence checked atomically right before
+    /// registering pending records.
+    pub fn save_later_fenced(
+        &self,
+        chunks: &[Arc<Chunk>],
+        registry: &'static BlockRegistry,
+        biomes: &Arc<Biomes>,
+        fence: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<usize> {
         let encoding = self.encoding_for_save_later(chunks, registry, biomes)?;
         let records = chunks
@@ -4498,13 +4560,13 @@ impl SaveDir {
                 )
             })
             .collect();
-        self.queue(Folder::Region, records, false)?;
-        self.save_poi(chunks, false)?;
+        self.queue_fenced(Folder::Region, records, false, fence)?;
+        self.save_poi_fenced(chunks, false, fence)?;
         Ok(chunks.len())
     }
     /// Write the entity chunks (`EntityStorage`): an empty list deletes it.
     pub fn save_entities(&self, chunks: Vec<((i32, i32), Vec<Tag>)>) -> Result<()> {
-        self.write_entities(chunks, true)
+        self.write_entities(chunks, true, None)
     }
     /// Erase the saved chunks `chunks` from the region, entity and point-of-interest files, on the
     /// writer thread: returns before the files change, and loads see the chunks gone meanwhile (the
@@ -4624,9 +4686,23 @@ impl SaveDir {
     }
     /// `save_entities` on the writer thread.
     pub fn save_entities_later(&self, chunks: Vec<((i32, i32), Vec<Tag>)>) -> Result<()> {
-        self.write_entities(chunks, false)
+        self.write_entities(chunks, false, None)
     }
-    fn write_entities(&self, chunks: Vec<((i32, i32), Vec<Tag>)>, wait: bool) -> Result<()> {
+    /// `save_entities` / `save_entities_later` gated by an optional region-abandonment fence.
+    pub fn save_entities_fenced(
+        &self,
+        chunks: Vec<((i32, i32), Vec<Tag>)>,
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
+        self.write_entities(chunks, wait, fence)
+    }
+    fn write_entities(
+        &self,
+        chunks: Vec<((i32, i32), Vec<Tag>)>,
+        wait: bool,
+        fence: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<()> {
         // A chunk whose entity read failed keeps its stored record: writing
         // its list here (empty, since nothing was read) would delete the very
         // record that could not be read. Healthy chunks in the same batch
@@ -4652,9 +4728,9 @@ impl SaveDir {
                 })
                 .collect()
         };
-        // The lock is released here: `write_records` waits for the disk when
+        // The lock is released here: `write_records_fenced` waits for the disk when
         // `wait`, and chunk loaders reading entities must not stall behind it.
-        self.write_records("entities", records, wait)
+        self.write_records_fenced("entities", records, wait, fence)
     }
 }
 
