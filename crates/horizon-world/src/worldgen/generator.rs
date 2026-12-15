@@ -387,6 +387,8 @@ struct Settings {
 struct Pipeline<R: RandomSource> {
     data: Arc<GeneratorData>,
     seed: i64,
+    /// The level's dimension id (`minecraft:overworld`), threaded into decoration.
+    dimension: Option<String>,
     settings: Settings,
     root: R::Positional,
     router: RouterSamplers,
@@ -801,6 +803,7 @@ where
             flat: None,
             mod_terrain: None,
             recipe: std::sync::OnceLock::new(),
+            dimension: None,
         };
         pipeline.decoration = pipeline
             .data
@@ -834,6 +837,10 @@ where
             }
         }
         Ok(pipeline)
+    }
+    pub(super) fn with_dimension(mut self, dimension: Option<&str>) -> Self {
+        self.dimension = dimension.map(str::to_owned);
+        self
     }
     /// `NoiseBasedChunkGenerator.getOrigin`'s spawn column: the
     /// NoiseSpawnFinder position, or 0 0 when the noise settings have no
@@ -2343,6 +2350,7 @@ where
                 decoration.decorate(
                     &self.data,
                     self.seed,
+                    self.dimension.as_deref(),
                     self.generation(),
                     worker,
                     region,
@@ -3479,6 +3487,7 @@ impl OverworldGenerator {
                     regions.as_deref(),
                 )?
                 .with_mod_terrain(terrain)?
+                .with_dimension(dimension)
                 .with_recipe(recipe),
             )
         } else {
@@ -3494,6 +3503,7 @@ impl OverworldGenerator {
                     regions.as_deref(),
                 )?
                 .with_mod_terrain(terrain)?
+                .with_dimension(dimension)
                 .with_recipe(recipe),
             )
         };
