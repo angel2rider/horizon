@@ -355,6 +355,55 @@ fn removing_native_mod_does_not_remove_a_separate_content_file() {
 }
 
 #[test]
+fn companions_group_under_their_primary_card() {
+    let mut index = sample();
+    {
+        let glow = index.projects.iter_mut().find(|p| p.id == "glow").unwrap();
+        glow.companion_of = Some("coords_hud".into());
+        glow.downloads = 30;
+    }
+    index
+        .projects
+        .iter_mut()
+        .find(|p| p.id == "coords_hud")
+        .unwrap()
+        .downloads = 70;
+    // The primary's kind lists one card, with the group's downloads.
+    let found = search(&index, &Query::new("", Kind::Mod));
+    assert_eq!(
+        found.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+        ["coords_hud"]
+    );
+    assert_eq!(found[0].downloads, 100);
+    // The companion's kind lists none of its own, even showing everything.
+    assert!(search(&index, &Query::new("", Kind::Shader)).is_empty());
+    let mut everything = Query::new("", Kind::Shader);
+    everything.everything = true;
+    assert!(search(&index, &everything).is_empty());
+    // The companion's own words find the primary's card in its kind.
+    assert_eq!(
+        search(&index, &Query::new("glow", Kind::Mod))
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["coords_hud"]
+    );
+    // Each companion is still its own project, looked up by id as before.
+    assert_eq!(
+        companion_projects_in(&index, "coords_hud")
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["glow"]
+    );
+    let body = details_body(&index, index.project("coords_hud").unwrap());
+    assert!(body.contains("## Components"), "{body}");
+    assert!(body.contains("Soft Glow (shader) 1.0.0 for 26.3"), "{body}");
+    let body = details_body(&index, index.project("glow").unwrap());
+    assert!(body.starts_with("Part of Coordinates HUD."), "{body}");
+}
+
+#[test]
 fn searches_by_category_and_tag() {
     let mut index = sample();
     let glow = index.projects.iter().position(|p| p.id == "glow").unwrap();

@@ -2301,7 +2301,30 @@ impl Launcher {
                     let needed = e
                         .dependency
                         .then(|| tr("needed by another pack").to_string());
-                    let origin: Vec<String> = from.into_iter().chain(needed).collect();
+                    let part = (e.source == SourceId::Horizon)
+                        .then(|| horizon::primary_title(&e.project))
+                        .flatten()
+                        .map(|title| trf("part of {title}", &[("title", &title)]));
+                    let with = (e.source == SourceId::Horizon)
+                        .then(|| {
+                            let n = horizon::companion_projects(&e.project)
+                                .iter()
+                                .filter(|c| self.mods.installed.iter().any(|x| x.project == c.id))
+                                .count();
+                            (n > 0).then(|| {
+                                trf(
+                                    "with {count} companion packages installed",
+                                    &[("count", &n.to_string())],
+                                )
+                            })
+                        })
+                        .flatten();
+                    let origin: Vec<String> = from
+                        .into_iter()
+                        .chain(needed)
+                        .chain(part)
+                        .chain(with)
+                        .collect();
                     e.verdict
                         .iter()
                         .map(|v| tr(v).to_string())
@@ -2499,6 +2522,15 @@ impl Launcher {
                 by.push(trf("by {author}", &[("author", &p.author)]));
             }
             by.push(trf("{count} downloads", &[("count", &count(p.downloads))]));
+            if p.source == SourceId::Horizon {
+                let n = horizon::companion_titles(&p.id).len();
+                if n > 0 {
+                    by.push(trf(
+                        "{count} companion packages",
+                        &[("count", &n.to_string())],
+                    ));
+                }
+            }
             if let Some(source) = p.source.shown_for(&p.id) {
                 by.push(trf("from {source}", &[("source", source)]));
             }
