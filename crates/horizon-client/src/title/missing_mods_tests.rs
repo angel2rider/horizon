@@ -16,10 +16,11 @@ fn gone() -> MissingMod {
     }
 }
 
-/// The same mod still loaded, at another version.
+/// The same mod still loaded, at another version: nothing is missing, so no blocks are lost.
 fn changed() -> MissingMod {
     MissingMod {
         current_version: Some("2.0.0".into()),
+        blocks: false,
         ..gone()
     }
 }
