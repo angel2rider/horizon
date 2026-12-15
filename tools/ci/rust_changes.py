@@ -45,6 +45,7 @@ EMBEDDED = {
         "crates/horizon-client/src/game/interface/advancements/mod.rs",
     ),
     "docs/play-with-friends.md": ("crates/horizon-relay/src/lib.rs",),
+    "third_party/gpui-fast/README.md": ("third_party/gpui-fast/src/gpui.rs",),
 }
 
 
