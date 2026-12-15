@@ -141,26 +141,31 @@ A pack's files live under `assets/<namespace>/polytone/` (one pack may use sever
 | `config_entries/**.json` | Pack options: sliders, cycle buttons and toggles with defaults, sections, presets and display order. Read from the pack's base, not its overlays; shown in the pack's Options screen and saved in `polytone-configs.json` beside `options.txt`. |
 | `custom_particles/**.json` | Particle types whose spawn, every tick and death are expressions, with emitters, sound emitters, physics, limits and render types (including GPU particles). |
 | `particle_modifiers/**.json` | Expressions run once on each new particle of the targeted types (`color`, `size`, `life`, `speed`...), plus a colormap and filter. |
-| `block_modifiers/**.json`, `entity_modifiers/**.json` | Emitters (particles and sounds) on blocks and entity model bones, block particle suppression, and block colormaps. |
+| `block_modifiers/**.json`, `entity_modifiers/**.json` | Emitters (particles and sounds) on blocks and particle emitters on entity model bones, block particle suppression, and block colormaps. |
 | `item_modifiers/**.json` (+ `_bar.png`) | Durability bar colours by damage. |
 | `overlay_modifiers/**.json` | Screen (GUI) sprites moved, resized, recoloured, re-UV'd or replaced, with overlays. |
 | `creative_tab_modifiers/**.json` | A creative tab's icon and name, and the items it drops or gains. |
 | `post_chains/**.json`, `post_targets/**.json` | Vanilla `post_effect` chains run while an `activation_condition` holds, with expression uniforms, `PolyGlobals`, and persistent targets of their own. |
 
 Beyond that folder, a pack's `pack.mcmeta` overlay entries and `sounds.json` entries may carry a
-`polytone_condition`, and files may set `polytone_ignore`.
+`polytone_condition`, and files may set `polytone_ignore`. Not every file kind honours it: fluid fog,
+item damage bars, and block and fluid colormaps ignore it.
 
 ### Order and precedence
 
 - Polytone files resolve through the same merged pack view as every other resource, so where two packs
   carry the same file the later pack wins, exactly as for vanilla files.
 - A modifier changes only what its `targets` match: an id, `#tag` or regular expression, or the id its
-  file path names when it has no `targets`. The highest `priority` wins where several apply; modifiers
-  apply lowest first.
+  file path names when it has no `targets`. Block and fluid colormap modifiers match ids and regular
+  expressions only, not tags. The highest `priority` wins where several apply; modifiers apply lowest
+  first. Block and fluid colormap modifiers don't read `priority`: each matching file applies in load
+  order, so the last one wins.
 - A Polytone setting replaces vanilla's value only where the pack sets it; entries it doesn't name keep
   vanilla's (or the texture pack's) value. `REMOVE` drops the game's own attribute layer.
-- For the four biome colour functions, `biome_colors` wins over a block/fluid modifier's colormap, which
-  wins over the pack's `textures/colormap` texture.
+- For the four biome colour functions, `biome_colors` sets the tinted blocks' colormap first. A block
+  modifier's colormap then replaces it for the blocks it targets, while other blocks tinted by that
+  function keep the biome colour; a fluid modifier's water colormap applies only when `biome_colors`
+  doesn't set water. Either wins over the pack's `textures/colormap` texture.
 
 ### Expressions
 
