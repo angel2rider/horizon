@@ -55,6 +55,9 @@ pub fn main() {
     give_menu_look();
     horizon_guest_stack::prepare_main();
     horizon_mod_host::exit_if_compile_child();
+    // The platform's own parts register here, before the engine seals its lists: the chat
+    // filter's word list, which `text_allowed` and the dedicated server's hub ask.
+    horizon_chat_filter::install();
     let startup = horizon_client::entry::prepare();
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     std::hint::black_box(&horizon_mod_package::holder::CAPABILITY);

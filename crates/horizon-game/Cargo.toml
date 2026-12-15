@@ -9,6 +9,9 @@ description = "The game as the platform runs it: the engine's entry with the pla
 [dependencies]
 horizon-guest-stack = { path = "../horizon-guest-stack" }
 horizon-client = { path = "../horizon-client", default-features = false }
+# The dedicated server's chat filter: `main` installs its word list into the engine's hook
+# (`horizon_server_files::chat_guard`). Chat itself is the chat-guard mod's.
+horizon-chat-filter = { path = "../horizon-chat-filter" }
 horizon-theme = { path = "../horizon-theme" }
 horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index"] }
 

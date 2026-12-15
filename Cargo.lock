@@ -2767,6 +2767,7 @@ dependencies = [
 name = "horizon-game"
 version = "0.1.0"
 dependencies = [
+ "horizon-chat-filter",
  "horizon-client",
  "horizon-core",
  "horizon-guest-stack",
