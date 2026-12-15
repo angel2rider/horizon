@@ -176,6 +176,10 @@ impl Session {
             }
             (State::Play, ids::play::clientbound::LOGIN) => {
                 self.set_legacy_secure_chat_enforcement(None);
+                // handleLogin restarts the listener's chat count at 0 (a proxy that
+                // logs the client in again with no reconfiguration between); the
+                // synthesized index restarts with it.
+                self.chat_index.store(0, Ordering::Release);
             }
             _ => {}
         }
@@ -353,6 +357,61 @@ mod tests {
         session
             .clientbound(finish.expect("finish configuration id"), Vec::new())
             .unwrap();
+        assert_eq!(session.reading(), State::Play);
+
+        assert_eq!(chat(&session), 0);
+        assert_eq!(chat(&session), 1);
+    }
+
+    #[test]
+    fn synthesized_chat_index_starts_at_zero_again_after_a_second_login() {
+        use crate::buf::Codec;
+        use crate::packets::play;
+        use horizon_core::nbt::Tag;
+        let version = ServerVersion::V1_21_4;
+        let session = Session::new(version);
+        session.set_reading(State::Play);
+        session.set_writing(State::Play);
+        // A pre-1.21.5 player chat: the adapter adds the global index itself.
+        let mut old = Writer::new();
+        old.uuid(42);
+        old.varint(5);
+        old.bool(false);
+        old.string("Hello");
+        old.i64(1);
+        old.i64(2);
+        old.varint(0);
+        old.bool(false);
+        old.varint(0);
+        play::ChatTypeBound::write(
+            &play::ChatTypeBound {
+                chat_type: play::ChatTypeHolder::Registry(0),
+                name: Tag::String("Player".into()),
+                target: None,
+            },
+            &mut old,
+        );
+        let chat = |session: &Session| {
+            let (id, body) = session
+                .clientbound(
+                    old_play_id(version, ids::play::clientbound::PLAYER_CHAT),
+                    old.data.clone(),
+                )
+                .unwrap()
+                .unwrap();
+            let play::Clientbound::PlayerChat(chat) = play::Clientbound::decode(id, &body).unwrap()
+            else {
+                panic!("chat");
+            };
+            chat.global_index
+        };
+        assert_eq!(chat(&session), 0);
+        assert_eq!(chat(&session), 1);
+
+        // A proxy logs the client in again with no reconfiguration between:
+        // handleLogin restarts the count, so the synthesized index does too.
+        let login = old_play_id(version, ids::play::clientbound::LOGIN);
+        session.clientbound(login, Vec::new()).unwrap();
         assert_eq!(session.reading(), State::Play);
 
         assert_eq!(chat(&session), 0);

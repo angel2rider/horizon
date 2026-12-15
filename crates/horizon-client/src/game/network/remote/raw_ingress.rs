@@ -368,6 +368,17 @@ impl Game<'_> {
                     self.ui.registries.custom_completions.clear();
                     self.set_registries(registries);
                 }
+                Event::ResetChat => {
+                    // handleResetChat: chatState = null, so the next play
+                    // listener restores no chat history. The chat counters
+                    // (nextChatIndex, lastSeenMessages, the signature cache) are
+                    // untouched here: the new listener and its handleLogin start
+                    // those again.
+                    self.ui.chat.clear();
+                    if let Some(r) = self.remote.as_mut() {
+                        r.chat.clear();
+                    }
+                }
                 // handleTransfer: "Cannot transfer to server from
                 // singleplayer" (no ServerData), so the world just closes.
                 Event::Transfer { host, port } => {
