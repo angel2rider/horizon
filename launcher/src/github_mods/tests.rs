@@ -408,6 +408,7 @@ fn installing_records_the_origin_and_updates_follow_releases_or_the_head() {
     let _ = fs::remove_dir_all(home);
     let _ = fs::remove_dir_all(source);
 }
+
 fn req(id: &str, text: &str) -> Requirement {
     Requirement::new(id, text).unwrap()
 }
