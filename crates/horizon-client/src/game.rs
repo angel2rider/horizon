@@ -8577,21 +8577,20 @@ impl Game<'_> {
         // mod hides it in `reload_overlay`: then the frame below draws the
         // world or screen as usual, input stays live (the input gate reads
         // `reload_overlay_hidden`), and the mod's draw rides on its HUD.
-        if self.pack_reload.is_some() {
+        let reload_frame = self.pack_reload.as_ref().map(|reload| {
+            (
+                reload.progress.line(),
+                reload.progress.fraction(),
+                reload.stage(),
+            )
+        });
+        if let Some((line, progress, stage)) = reload_frame {
             let Some(size) = self
                 .renderer
                 .as_ref()
                 .map(|r| [r.config.width, r.config.height])
             else {
                 return Ok(false);
-            };
-            let (line, progress, stage) = {
-                let reload = self.pack_reload.as_ref().unwrap();
-                (
-                    reload.progress.line(),
-                    reload.progress.fraction(),
-                    reload.stage(),
-                )
             };
             let mut canceled = false;
             let mut draw = None;
