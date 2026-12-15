@@ -325,6 +325,10 @@ name = "lan_entity_bench"
 path = "../horizon-client/examples/lan_entity_bench.rs"
 
 [[example]]
+name = "memory_entity_bench"
+path = "../horizon-client/examples/memory_entity_bench.rs"
+
+[[example]]
 name = "chunk_send_bench"
 path = "../horizon-client/examples/chunk_send_bench.rs"
 
