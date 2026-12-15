@@ -254,6 +254,9 @@ pub struct Settings {
     /// Fullbright is held off: this window plays on another's server (set by the game, not
     /// saved). The graphics screen hides its row; `extras.fullbright` keeps the choice.
     pub fullbright_held: bool,
+    /// This window's server allowed fullbright on this connection (#19501; set by the game,
+    /// not saved). The graphics screen's row says so under its tooltip.
+    pub fullbright_allowed: bool,
     /// Controller settings (`horizon-controller.txt`, Horizon's own).
     pub controller: crate::gamepad::PadSettings,
     /// Horizon's optional extras (`horizon-extras.txt`), all off by default.
@@ -352,6 +355,7 @@ impl Default for Settings {
             startup_api: Default::default(),
             video_modes: Vec::new(),
             fullbright_held: false,
+            fullbright_allowed: false,
             controller: Default::default(),
             extras: Default::default(),
             mods: Default::default(),
@@ -625,6 +629,7 @@ impl Settings {
             },
             video_modes: Vec::new(),
             fullbright_held: false,
+            fullbright_allowed: false,
             controller: Default::default(),
             extras: Default::default(),
             mods: Default::default(),

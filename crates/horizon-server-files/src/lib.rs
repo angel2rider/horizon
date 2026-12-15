@@ -6,6 +6,7 @@
 //! them; this crate needs neither a window nor the game.
 pub mod biome_regions;
 pub mod chat_guard;
+pub mod client;
 pub mod durable;
 pub mod duration;
 pub mod eula;

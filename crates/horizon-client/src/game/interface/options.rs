@@ -1013,11 +1013,17 @@ impl Game<'_> {
     /// graphics screen's row. Each tick (`tick_frame_visuals`) and when settings apply, so
     /// joining or leaving a server needs no call of its own.
     pub(super) fn hold_fullbright(&mut self) {
+        let allowed = self
+            .remote
+            .as_ref()
+            .is_some_and(|remote| remote.fullbright_allowed);
         let held = fullbright_held(
             self.remote.as_ref().map(|_| self.integrated.is_some()),
+            allowed,
             self.replay.playing(),
         );
         self.settings.fullbright_held = held;
+        self.settings.fullbright_allowed = allowed;
         if let Some(r) = self.renderer.as_mut() {
             r.fullbright = self.settings.extras.fullbright && !held;
         }
@@ -1040,10 +1046,12 @@ impl Game<'_> {
 
 /// Fullbright is held off on another's server, where it would light what the server shows
 /// dark: a connection without this window's integrated server, as a multiplayer server
-/// or a LAN guest has. Single player, a LAN host and Replay Studio keep it.
+/// or a LAN guest has. Single player, a LAN host and Replay Studio keep it, and so does a
+/// server that allowed it (`server.toml`'s `[client]`, #19501): the allow only lifts the
+/// hold, the player's own switch still decides.
 /// `connection`: none, or whether it plays on this window's integrated server.
-fn fullbright_held(connection: Option<bool>, studio: bool) -> bool {
-    connection == Some(false) && !studio
+fn fullbright_held(connection: Option<bool>, allowed: bool, studio: bool) -> bool {
+    connection == Some(false) && !allowed && !studio
 }
 
 /// The named device can be a connected pad that has not driven the game yet.
@@ -1245,13 +1253,18 @@ mod fullbright_tests {
     #[test]
     fn fullbright_is_held_only_on_another_servers_world() {
         // The title screen, with no connection.
-        assert!(!fullbright_held(None, false));
+        assert!(!fullbright_held(None, false, false));
         // Single player and a LAN host play their own save; so does a splitscreen seat in P1's.
-        assert!(!fullbright_held(Some(true), false));
+        assert!(!fullbright_held(Some(true), false, false));
         // A multiplayer server, or another player's world opened to LAN.
-        assert!(fullbright_held(Some(false), false));
+        assert!(fullbright_held(Some(false), false, false));
         // Replay Studio plays a recording, not a server.
-        assert!(!fullbright_held(Some(false), true));
+        assert!(!fullbright_held(Some(false), false, true));
+        // A server that allowed fullbright lifts the hold (#19501), and only that hold:
+        // with no connection or in Studio the allow changes nothing.
+        assert!(!fullbright_held(Some(false), true, false));
+        assert!(!fullbright_held(None, true, false));
+        assert!(!fullbright_held(Some(true), true, false));
     }
 }
 

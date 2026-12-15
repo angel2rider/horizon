@@ -854,6 +854,11 @@ fn description(
                 "Skips offscreen, subpixel and terrain-hidden particles with less render-thread work."
             }
         },
+        // On a server that allowed fullbright (#19501) the row is back and says who lifted
+        // the hold; the player's own switch still decides.
+        (Item::Extra(crate::extras::Item::Fullbright), _) if s.fullbright_allowed => {
+            "horizon.extras.fullbright.allowed_by_server"
+        }
         _ => text,
     }
 }
@@ -2461,6 +2466,20 @@ mod tests {
         assert!(s.extras.fullbright);
         s.fullbright_held = false;
         assert!(listed(&s, fullbright));
+        // A server that allowed fullbright (#19501) shows the row again, saying so.
+        s.fullbright_allowed = true;
+        assert!(listed(&s, fullbright));
+        let allowed_row = screen
+            .sheets(&s)
+            .into_iter()
+            .flat_map(|sheet| sheet.groups)
+            .flat_map(|group| group.rows)
+            .find(|row| row.id == fullbright)
+            .unwrap();
+        assert!(
+            allowed_row.chosen.is_some(),
+            "the row does not say this server allowed fullbright"
+        );
     }
 
     /// The strip says what a row does, what its chosen value does where that differs, and why a

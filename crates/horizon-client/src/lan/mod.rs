@@ -344,6 +344,10 @@ pub struct NetConfig {
     /// far, in chunks, the server samples far terrain for Horizon clients
     /// (`lod_net`); 0 serves none.
     pub lod_distance: u32,
+    /// `server.toml`'s `[client] allow_fullbright` (off): a Horizon client joining this
+    /// server may use fullbright (`horizon_protocol::fullbright`); without it the client
+    /// holds fullbright off, as it does on every other server (#19501).
+    pub allow_fullbright: bool,
     /// The shapes of the world's levels: their dimension types go to
     /// clients when the world's data packs changed them.
     pub levels: crate::chunk::LevelShapes,
@@ -391,6 +395,7 @@ impl NetConfig {
             accept_older_clients: false,
             older_clients_play: false,
             lod_distance: crate::lod_net::DEFAULT_DISTANCE,
+            allow_fullbright: false,
             levels: crate::chunk::LevelShapes::VANILLA,
             owner_profile: None,
             singleplayer_profile: None,

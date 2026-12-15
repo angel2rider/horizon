@@ -689,6 +689,13 @@ typed: a file that sets one there and not under `[world]` still starts, the valu
   despawn_range_hard = 80
   despawn_range_soft = 28
   ```
+- **Fullbright for joining clients (`[client] allow_fullbright`).** Off by default, vanilla behavior either way. A Horizon client holds its fullbright extra off on another's server, where it would light what the server shows dark. `allow_fullbright = true` lifts that hold for clients joining this server (the server only lifts the hold; each player's own fullbright switch still decides), announced once during configuration on the `horizon:fullbright_allowed` payload, which a vanilla client discards. A non-Horizon server can send the same one-byte payload (`1`) during configuration to allow it too:
+
+  ```toml
+  [client]
+  allow_fullbright = true
+  ```
+
 - **Import.** `horizon-server init` in a folder with a `server.properties`, or `horizon-server import
   server.properties`, reads it with vanilla's own parser (`ServerProperties`). Keys with typed fields go into
   their sections; any other key that differs from vanilla's default goes into `[properties]`. Keys left at

@@ -588,6 +588,9 @@ pub(super) struct Remote {
     pub attachments: HashMap<Holder, ResidentAttachments>,
     /// The server samples far terrain for us, this far at most (`lod_net`).
     pub far_terrain: Option<horizon_client::lod_net::Offer>,
+    /// The server allowed fullbright on this connection (#19501): the hold comes off,
+    /// the player's own switch still decides. Cleared when the server reconfigures us.
+    pub fullbright_allowed: bool,
     /// Where an older release's server last broke a potion, whose sound this client played
     /// itself (`splash_sound`).
     pub(super) splash_sound: horizon_protocol::adapter::splash_sound::SplashSound,

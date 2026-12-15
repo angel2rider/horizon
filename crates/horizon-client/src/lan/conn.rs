@@ -2193,6 +2193,19 @@ fn configure(
             data: crate::build_mismatch::encode(&crate::build_mismatch::this_build()),
         }),
     )?;
+    // A server that allows fullbright (`server.toml`'s `[client]`, #19501) says so once
+    // here, before known packs, like the build name above: a Horizon client lifts its
+    // hold off for this connection, a vanilla one discards the payload. Without it
+    // nothing is sent and the hold stays.
+    if shared.config.allow_fullbright {
+        send(
+            c,
+            cfg::Clientbound::CustomPayload(cfg::CustomPayload {
+                channel: horizon_protocol::fullbright::CHANNEL.into(),
+                data: horizon_protocol::fullbright::allowed_payload(),
+            }),
+        )?;
+    }
     // Query must precede known packs even for empty installations: a client
     // answers it before its pack reply, so the barrier cannot overtake its Offer.
     send_payload_control(c, horizon_protocol::payload_negotiation::Control::Query)?;

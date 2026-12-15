@@ -281,6 +281,11 @@ impl Game<'_> {
                         remote.custom_books = true;
                     }
                 }
+                Event::FullbrightAllowed => {
+                    if let Some(remote) = &mut self.remote {
+                        remote.fullbright_allowed = true;
+                    }
+                }
                 Event::DataMaps(bytes) => {
                     if let Some(remote) = &mut self.remote {
                         remote.initial_data_maps = Some(bytes);
@@ -309,6 +314,7 @@ impl Game<'_> {
                         remote.data_maps = None;
                         remote.quiet_commands = false;
                         remote.custom_books = false;
+                        remote.fullbright_allowed = false;
                     }
                     self.clear_lod_for_world_entry();
                     if let Some(remote) = &self.remote {

@@ -541,6 +541,7 @@
   "horizon.extras.header.sound": "Sound",
   "horizon.extras.header.menus": "Menus",
   "horizon.extras.fullbright": "Fullbright",
+  "horizon.extras.fullbright.allowed_by_server": "Allowed by this server",
   "horizon.extras.dynamic_lights": "Dynamic lights",
   "horizon.extras.own_name_tag": "Own name tag",
   "horizon.extras.header.look": "Look",

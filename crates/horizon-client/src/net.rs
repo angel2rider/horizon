@@ -137,6 +137,8 @@ pub enum Event {
     CustomBooks,
     /// The server samples far terrain for this client (`lod_net`).
     FarTerrain(crate::lod_net::Offer),
+    /// The server allows fullbright on this connection (`horizon_protocol::fullbright`).
+    FullbrightAllowed,
     /// ClientConfigurationPacketListenerImpl.handleEnabledFeatures.
     Features(Vec<String>),
     /// Complete configuration snapshot for this connection, applied at Login.
@@ -225,6 +227,7 @@ impl Event {
             }
             Self::QuietCommands
             | Self::CustomBooks
+            | Self::FullbrightAllowed
             | Self::Reconfiguring
             | Self::ClearDialog
             | Self::PackPop(_) => 0,
@@ -2323,6 +2326,14 @@ fn configure(
             cfg::Clientbound::CustomPayload(p) if crate::menu_extra_net::asked(&p) => {
                 reply(crate::menu_extra_net::answer(&p.data).map_err(Reason::plain)?)?;
                 registries.menu_extra_revision = horizon_protocol::menu_extra::REVISION;
+            }
+            // A server allowing fullbright (#19501) says so once, on a plain payload any
+            // server can send (Paper, Velocity); a server that sends nothing holds it off.
+            cfg::Clientbound::CustomPayload(p)
+                if p.channel == horizon_protocol::fullbright::CHANNEL
+                    && horizon_protocol::fullbright::is_allowed(&p.data) =>
+            {
+                let _ = send.send(Event::FullbrightAllowed);
             }
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::datapack_net::CHANNEL => {
                 crate::datapack_net::accept_chunk(&p.data).map_err(Reason::plain)?;

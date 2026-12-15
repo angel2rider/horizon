@@ -993,6 +993,33 @@ fn load_mod_http() -> horizon_server_files::mod_http::ModHttp {
     }
 }
 
+/// `server.toml`'s `[client] allow_fullbright` (#19501): Horizon clients joining this
+/// server may use fullbright. Off without the file or the section, and (with an error
+/// logged) when it is wrong: then the client's hold stays on, as on every other server.
+fn load_allow_fullbright() -> bool {
+    let Ok(text) = std::fs::read_to_string("server.toml") else {
+        return false;
+    };
+    match horizon_server_files::client::parse(&text) {
+        Ok(settings) => {
+            if settings.allow_fullbright {
+                log(
+                    "INFO",
+                    "Fullbright allowed for Horizon clients (server.toml [client] allow_fullbright)",
+                );
+            }
+            settings.allow_fullbright
+        }
+        Err(e) => {
+            log(
+                "ERROR",
+                &format!("server.toml: {e}; fullbright stays held off for joining clients"),
+            );
+            false
+        }
+    }
+}
+
 /// Parsed `[entities]` settings that the dedicated server loads directly from `server.toml`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
 #[serde(default)]
@@ -2302,6 +2329,7 @@ impl Game<'_> {
                 return Ok(());
             }
         };
+        let allow_fullbright = load_allow_fullbright();
         let net = NetConfig {
             bind,
             port,
@@ -2350,6 +2378,7 @@ impl Game<'_> {
             lod_distance: horizon_client::lod_net::distance_property(
                 props.raw.get(horizon_client::lod_net::PROPERTY),
             ),
+            allow_fullbright,
             server_links: if props.bug_report_link.is_empty() {
                 Vec::new()
             } else if super::server_links::valid_untrusted_uri(&props.bug_report_link) {
