@@ -820,7 +820,7 @@ impl ResolveCtx<'_> {
 /// registry mods' own requirements too. `chosen` are registry mods already fetched and checked
 /// (see [`plan_for`]), whose versions are fixed. Nothing is installed: a requirement nothing
 /// satisfies, a version mismatch or a cycle refuses the whole plan.
-pub fn resolve(
+pub fn resolve_plan(
     selected: &[Node],
     installed: &[InstalledMod],
     chosen: &[Node],
@@ -926,7 +926,7 @@ pub fn plan_for(home: &Path, selected: &[Packed]) -> Result<Plan, String> {
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
     let mut fetched: Vec<Node> = Vec::new();
     loop {
-        let plan = resolve(&selected_nodes, &installed, &fetched, &RegistryCatalogue)?;
+        let plan = resolve_plan(&selected_nodes, &installed, &fetched, &RegistryCatalogue)?;
         let pending: Vec<ResolvedDep> = plan
             .install
             .iter()
