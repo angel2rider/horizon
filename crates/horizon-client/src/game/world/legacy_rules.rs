@@ -5,10 +5,12 @@ use super::Game;
 use horizon_client::legacy_combat;
 
 impl Game<'_> {
-    /// Whether the hits this game resolves follow 1.8.9: legacy rules are on and this game
-    /// is the server (its own server thread, a LAN host, a dedicated server).
+    /// Whether the hits this game resolves follow 1.8.9: the server's legacy rules are on and
+    /// this game is the server (its own server thread, a LAN host, a dedicated server). The rule
+    /// is the server's (`horizon_hooks::server_rules`), not this window's option: a client of a
+    /// server never resolves hits, it only shows them.
     pub(super) fn legacy_rules(&self) -> bool {
-        self.remote.is_none() && self.pvp_legacy_rules()
+        self.remote.is_none() && horizon_hooks::server_rules::legacy_combat()
     }
 
     /// `melee_damage_with_admission` under legacy rules: (damage, attack strength, critical, enchanted).
