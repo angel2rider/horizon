@@ -2636,6 +2636,7 @@ dependencies = [
  "horizon-client-core",
  "horizon-client-input",
  "horizon-command",
+ "horizon-controllers",
  "horizon-core",
  "horizon-engine-slots",
  "horizon-guest-stack",
@@ -2692,6 +2693,10 @@ dependencies = [
  "horizon-protocol",
  "horizon-world",
 ]
+
+[[package]]
+name = "horizon-controllers"
+version = "0.1.0"
 
 [[package]]
 name = "horizon-core"
