@@ -79,6 +79,22 @@ impl Launcher {
                 let _ = horizon_launcher::desktop::repair(backend::exe_path());
             });
         }
+        // macOS: the .dmg only puts Horizon.app in Applications, so Terminal can't find
+        // `horizon-launcher`. Link it into ~/.local/bin and the shell's PATH (`cli_path`),
+        // unless the player turned that off. Only from the app bundle: a test or development
+        // binary leaves the real home alone.
+        #[cfg(target_os = "macos")]
+        if settings.cli_path() && backend::app_bundle(backend::exe_path()).is_some() {
+            std::thread::spawn(|| {
+                if let Ok(installed) = horizon_launcher::cli_path::install(backend::exe_path()) {
+                    if installed.startup.is_some() {
+                        crate::glass_toast::say(tr(
+                            "horizon-launcher is now in Terminal: turn it off in Settings › About.",
+                        ));
+                    }
+                }
+            });
+        }
         let installed = backend::installed();
         settings.keep_installed_selection(&installed);
         // The one-time migration from the global native permission: mods turned on now are

@@ -92,6 +92,10 @@ pub struct Settings {
     /// means yes; removing the entry stores `false`, so it doesn't come back on the next start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub desktop_entry: Option<bool>,
+    /// macOS: whether the launcher keeps its command line tool on the PATH (`cli_path`). Unset
+    /// means yes; taking it away stores `false`, so it isn't linked again on the next start.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_path: Option<bool>,
     /// Extra arguments for the game's command line, as one line (see [`split_args`]). Empty by
     /// default. Appended after the launcher's own arguments, so they can add to or override them.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -562,6 +566,7 @@ impl Settings {
             drop_bad::<Option<bool>>(fields, "prune_old_versions");
             drop_bad::<Option<usize>>(fields, "keep_versions");
             drop_bad::<Option<bool>>(fields, "desktop_entry");
+            drop_bad::<Option<bool>>(fields, "cli_path");
             drop_bad::<String>(fields, "game_args");
             drop_bad::<Option<String>>(fields, "proxy");
             drop_bad::<bool>(fields, "ping_notice_seen");
@@ -613,6 +618,10 @@ impl Settings {
     /// Whether the launcher keeps its entry in the applications menu (Linux).
     pub fn desktop_entry(&self) -> bool {
         self.desktop_entry.unwrap_or(true)
+    }
+    /// Whether the launcher keeps its command line tool on the PATH (macOS).
+    pub fn cli_path(&self) -> bool {
+        self.cli_path.unwrap_or(true)
     }
     /// The window's language: the one picked, else the system's.
     pub fn language(&self) -> crate::i18n::Language {

@@ -35,6 +35,20 @@ impl Launcher {
                 cx.notify();
             }),
         );
+        // macOS: the launcher's command line tool on the PATH (`horizon_launcher::cli_path`).
+        let cli_path = switch("cli-path", self.settings.cli_path(), &t).on_click(cx.listener(
+            |this, _: &ClickEvent, _, cx| {
+                let on = !this.settings.cli_path();
+                this.settings.cli_path = Some(on);
+                this.save_settings();
+                let _ = if on {
+                    horizon_launcher::cli_path::install(backend::exe_path()).map(|_| ())
+                } else {
+                    horizon_launcher::cli_path::remove().map(|_| ())
+                };
+                cx.notify();
+            },
+        ));
         let horizon = horizon_row_status(
             self.updates.horizon.as_ref().map(update_name),
             self.update_error.as_deref(),
@@ -174,6 +188,7 @@ impl Launcher {
                     install: toggle,
                     prune,
                     menu_entry,
+                    cli_path,
                     horizon,
                     horizon_action,
                     launcher,
@@ -281,6 +296,19 @@ impl Launcher {
                                 "Not in your desktop's menu."
                             })),
                             Some(menu_entry.into_any_element()),
+                            &t,
+                        ))
+                    })
+                    .when(cfg!(target_os = "macos"), |d| {
+                        d.child(index_row(
+                            n + 11,
+                            tr("Command line"),
+                            Some(plain(if self.settings.cli_path() {
+                                "horizon-launcher is available in Terminal."
+                            } else {
+                                "horizon-launcher is not on your PATH."
+                            })),
+                            Some(cli_path.into_any_element()),
                             &t,
                         ))
                     }),
