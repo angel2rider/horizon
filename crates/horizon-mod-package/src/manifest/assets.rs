@@ -470,16 +470,16 @@ impl std::error::Error for FetchConflict {}
 /// Collect exact files once, preserving all owning mod ids in input load order.
 pub fn collect_fetches<'a>(
     mods: impl IntoIterator<Item = (&'a str, &'a [AssetsFetch])>,
-) -> Result<Vec<FetchRequirement>, FetchConflict> {
+) -> Result<Vec<FetchRequirement>, Box<FetchConflict>> {
     let mut by_hash: BTreeMap<&str, FetchRequirement> = BTreeMap::new();
     for (owner, fetches) in mods {
         for fetch in fetches {
             if let Some(first) = by_hash.get_mut(fetch.sha512.as_str()) {
                 if first.fetch.identity() != fetch.identity() {
-                    return Err(FetchConflict {
+                    return Err(Box::new(FetchConflict {
                         first: first.fetch.clone(),
                         second: fetch.identity(),
-                    });
+                    }));
                 }
                 if !first.owners.iter().any(|id| id == owner) {
                     first.owners.push(owner.to_owned());
