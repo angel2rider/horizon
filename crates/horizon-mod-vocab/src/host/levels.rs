@@ -100,10 +100,11 @@ pub trait LevelsBackend {
     /// The block entities in the box from `min` to `max`, maxima exclusive, in the chunks of it
     /// that are loaded (`LevelChunk.getBlockEntities` over those chunks; Paper's
     /// `Chunk.getTileEntities`): each one's position and type id, sorted by position (x, then y,
-    /// then z). Reads the level in place or parked, or on a client the level it shows or one it
-    /// views, and loads nothing; a block entity out for its own tick is not listed during that
-    /// tick. None for a stale or unavailable level, for an empty box (a minimum not below its
-    /// maximum), for one wholly outside the level's height and for one over more than 64 chunks.
+    /// then z). Reads the level in place or parked, or on a client the level it shows (as
+    /// `block_entity` does), and loads nothing; a block entity out for its own tick is not
+    /// listed during that tick. None for a stale or unavailable level, for an empty box (a
+    /// minimum not below its maximum), for one wholly outside the level's height and for one
+    /// over more than 64 chunks.
     #[access(WorldOnly)]
     fn level_block_entities(
         &self,

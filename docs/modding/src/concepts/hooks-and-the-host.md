@@ -155,6 +155,11 @@ pick its ground by tag as vanilla's plants do.
 
 ## Level hosts
 
+`Host` itself has the registry lookups that need no level: `block_state_id(name)`, `block_state_string(state)`,
+`block_state_default(block)`, and `block_state_nbt(state)` with `block_state_from_nbt(&nbt)`, which write and read a
+state's saved NBT (`Name` and `Properties`, or a chunk palette's `id`/`properties`, read tolerantly as vanilla's
+reader is: missing properties default and unknown ones are ignored).
+
 Level hooks use access-specific hosts rather than `Host`. `LevelHost` provides
 `block_state` through `LevelAccess::block_state`, client-side detection and
 `state_with_property`. `state_string(state)` serializes the full name and properties, or returns `None`
@@ -174,7 +179,7 @@ so check `is_loaded` first. It also answers tag and fluid questions without a `H
 `fluid_state(pos)` (`getFluidState`, `None` where the block read is),
 `state_fluid_state(state)` and `fluid_in_tag(fluid_name, tag)`. Fluid reads return `FluidState` with a
 `FluidKey`, amount, falling flag and engine-derived source flag; `is_empty()` and `is_source()` report
-those states without a registry lookup. `block_state_id(name)` parses a block and properties, and `block_state_default(block)` gives a block's default state, as on `Host`; both return `None` for invalid input or unavailable context. `block_state_nbt(state)` writes a state as saved NBT (`Name`, and `Properties` when it has any) and `block_state_from_nbt(&nbt)` reads one back, either that form or a chunk palette's `id`/`properties`, tolerantly as vanilla's reader is (missing properties default, unknown ones are ignored). Tag reads are `None` when authoritative tags are unavailable, including on a client before its server's tags are applied. For item membership and member lists, use `Host::tags()`: resolve a `TagKey` with `Tags::key`, then call `Tags::is_in_tag`, `Tags::items` or `Tags::fluids`. Membership reads return `None` on clients until server-sent tags are applied, which `tags_updated` announces; they never substitute local resource-pack tags.
+those states without a registry lookup. `block_state_id(name)` parses a block and properties, and `block_state_default(block)` gives a block's default state, as on `Host`; both return `None` for invalid input or unavailable context. Tag reads are `None` when authoritative tags are unavailable, including on a client before its server's tags are applied. For item membership and member lists, use `Host::tags()`: resolve a `TagKey` with `Tags::key`, then call `Tags::is_in_tag`, `Tags::items` or `Tags::fluids`. Membership reads return `None` on clients until server-sent tags are applied, which `tags_updated` announces; they never substitute local resource-pack tags.
 `default_components_bound` precedes `tags_updated` after item defaults are published and readable.
 Both notices carry `TagsUpdateCause`: `ServerDataLoad { reload }` for the server's initial data
 load or reload, and `ClientPacketReceived { integrated_server }` for a client's applied tags.
