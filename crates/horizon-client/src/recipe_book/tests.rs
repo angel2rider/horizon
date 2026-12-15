@@ -1368,8 +1368,10 @@ fn the_pad_recipe_view_reads_a_book_by_stable_key() {
         variants: Vec::new(),
         stacks: Vec::new(),
     };
-    let mut book = Book::default();
-    book.entries = vec![entry(3), entry(4)];
+    let mut book = Book {
+        entries: vec![entry(3), entry(4)],
+        ..Book::default()
+    };
     book.placements.insert(
         "minecraft:torch".into(),
         Placement::of(vec![Some(ingredient)], None),
