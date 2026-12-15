@@ -2376,7 +2376,7 @@ mod tests {
                 gone: None,
             })
             .collect();
-        let mut tick =
+        let tick =
             |all: &mut Vec<EntityState>, level: &mut Entities, viewers: &mut [Viewer<'_>]| {
                 let refs: Vec<&EntityState> = all.iter().collect();
                 level.tick(&refs, &Riding::default(), viewers, |_| Some(100));
