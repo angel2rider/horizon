@@ -20,17 +20,21 @@ def image(width, height, color):
     return compare.Image(width, height, bytes(color) * (width * height))
 
 
-def rgba_png(width, height, rows):
-    """A minimal 8-bit RGBA PNG, to check the decoder's alpha path."""
+def png(width, height, color_type, rows):
+    """A minimal 8-bit PNG of `color_type`, to check the decoder's paths."""
     raw = b"".join(b"\x00" + row for row in rows)
 
     def chunk(kind, body):
         return (len(body).to_bytes(4, "big") + kind + body
                 + zlib.crc32(kind + body).to_bytes(4, "big"))
 
-    header = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    header = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
     return (compare.SIGNATURE + chunk(b"IHDR", header)
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def rgba_png(width, height, rows):
+    return png(width, height, 6, rows)
 
 
 class SpecTests(unittest.TestCase):
@@ -91,6 +95,28 @@ class SpecTests(unittest.TestCase):
         self.assertEqual(scenes.option_text('"true"'), '"true"')
 
 
+class ResourcesTests(unittest.TestCase):
+    def test_finds_the_prepared_resources_beside_the_game(self):
+        with tempfile.TemporaryDirectory() as temp:
+            install = Path(temp).resolve()
+            (install / "research-lock.json").write_text(
+                json.dumps({"minecraft": {"version": "26.3"}}))
+            prepared = install / ".local" / "horizon-client" / "26.3"
+            prepared.mkdir(parents=True)
+            (prepared / "horizon-resources.json").write_text("{}")
+            self.assertEqual(scenes.prepared_resources(install / "horizon-client"), prepared)
+            (prepared / "horizon-resources.json").unlink()
+            self.assertIsNone(scenes.prepared_resources(install / "horizon-client"))
+
+    def test_falls_back_to_the_only_prepared_version(self):
+        with tempfile.TemporaryDirectory() as temp:
+            install = Path(temp).resolve()
+            prepared = install / ".local" / "horizon-client" / "26.3"
+            prepared.mkdir(parents=True)
+            (prepared / "horizon-resources.json").write_text("{}")
+            self.assertEqual(scenes.prepared_resources(install / "horizon-client"), prepared)
+
+
 class CameraTests(unittest.TestCase):
     scene = {"pos": [1.0, 2.0, 3.0], "yaw": 90.0, "pitch": 10.0}
 
@@ -133,6 +159,13 @@ class PngTests(unittest.TestCase):
             path.write_bytes(rgba_png(2, 1, [bytes([255, 0, 0, 255, 128, 64, 32, 0])]))
             self.assertEqual(compare.read_png(path), compare.Image(2, 1, bytes([255, 0, 0, 0, 0, 0])))
 
+    def test_reads_gray_alpha_over_black(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "a.png"
+            path.write_bytes(png(2, 1, 4, [bytes([255, 0, 255, 255])]))
+            self.assertEqual(compare.read_png(path),
+                             compare.Image(2, 1, bytes([0, 0, 0, 255, 255, 255])))
+
     def test_refuses_what_it_cannot_read(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "a.png"
@@ -171,15 +204,20 @@ class CompareTests(unittest.TestCase):
             compare.write_png(horizon / "far.png", image(4, 4, (0, 0, 0)))
             compare.write_png(reference / "far.png", image(4, 4, (255, 255, 255)))
             compare.write_png(horizon / "lonely.png", image(4, 4, (0, 0, 0)))
+            compare.write_png(reference / "orphan.png", image(4, 4, (255, 255, 255)))
             report = compare.compare_dirs(horizon, reference)
             self.assertEqual(report["ranked"], ["far", "same"])
             by_name = {entry["scene"]: entry for entry in report["scenes"]}
             self.assertEqual(by_name["same"]["difference"], 0.0)
             self.assertEqual(by_name["lonely"]["missing"], "reference")
+            # A picture is flagged on its own, with or without the other side.
+            self.assertEqual(by_name["lonely"]["horizon_flags"], ["black", "flat"])
+            self.assertEqual(by_name["orphan"]["reference_flags"], ["washed-out", "flat"])
             text = compare.markdown(report)
             self.assertIn("far | 255.00", text)
-            self.assertIn("no reference", text)
-            self.assertIn("Missing a picture: lonely", text)
+            self.assertIn("| lonely | no reference | black, flat | missing |", text)
+            self.assertIn("| orphan | no horizon | missing | washed-out, flat |", text)
+            self.assertIn("Missing a picture: lonely, orphan", text)
 
     def test_scene_names_reads_a_spec(self):
         with tempfile.TemporaryDirectory() as temp:

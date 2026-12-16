@@ -31,7 +31,7 @@ if str(ROOT) not in sys.path:
 
 from tools import lab  # noqa: E402  (after sys.path, so a direct run finds it)
 
-SCRATCH = Path(os.environ.get("HZ_SCRATCH") or tempfile.gettempdir())
+SCRATCH = Path(os.environ.get("HZ_SCRATCH") or tempfile.gettempdir()).resolve()
 DEFAULT_DISPLAYS = range(90, 200)
 DESKTOP_X = Path("/tmp/.X11-unix/X0")
 DEFAULT_RESOLUTION = (1280, 720)
@@ -230,6 +230,25 @@ def resolve_binary(name, env_var, explicit=None):
     return lab.binary(target / "fast", name)
 
 
+def prepared_resources(game):
+    """The resources prepared beside a game install, as horizon-ctl's --game lookup finds them.
+
+    horizon-ctl looks beside the --game binary, which is this tool's PID wrapper: resolve the
+    real installation's resources before the wrapper replaces its path.
+    """
+    directory = Path(game).resolve().parent
+    try:
+        version = json.loads((directory / "research-lock.json").read_text())["minecraft"]["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        version = None
+    root = directory / ".local" / "horizon-client"
+    if version is not None:
+        candidate = root / version
+        return candidate if (candidate / "horizon-resources.json").is_file() else None
+    found = [entry for entry in root.glob("*") if (entry / "horizon-resources.json").is_file()]
+    return found[0] if len(found) == 1 else None
+
+
 class Session:
     """One game run: throwaway folders, an optional Xvfb, and the horizon-ctl socket."""
 
@@ -251,38 +270,38 @@ class Session:
         self.desktop_x = DESKTOP_X.exists()
         self.isolated_display = displays is not None or bool(os.environ.get("HZ_DISPLAYS"))
         self.displays = displays if displays is not None else display_range()
-        self.home_root = Path(tempfile.mkdtemp(prefix="hz-scenes-", dir=SCRATCH))
-        self.pid_dir = self.home_root / "pids"
-        self.pid_dir.mkdir()
-        self.game_pid = None
-        self.xvfb = None
-        self.xvfb_display = None
-        # Unix socket paths must stay under ~108 characters: a short scratch folder when needed.
-        sock_base = SCRATCH
-        if len(str(sock_base)) >= 80 and Path("/tmp").is_dir():
-            sock_base = Path("/tmp")
-        self.sock_dir = Path(tempfile.mkdtemp(prefix="hz", dir=sock_base))
-        self.socket = self.sock_dir / "ctl.sock"
-        self.home = self.home_root / "home"
-        for sub in ("home", "launcher", "data", "config"):
-            (self.home_root / sub).mkdir(parents=True, exist_ok=True)
-        self.env = lab.game_env(
-            HORIZON_HOME=self.home,
-            HORIZON_LAUNCHER_HOME=self.home_root / "launcher",
-            XDG_DATA_HOME=self.home_root / "data",
-            XDG_CONFIG_HOME=self.home_root / "config",
-        )
-        (self.home / "shaderpacks").mkdir(parents=True, exist_ok=True)
-        if pack is not None:
-            if pack.is_dir():
-                shutil.copytree(pack, self.home / "shaderpacks" / pack.name)
-            else:
-                shutil.copy(pack, self.home / "shaderpacks")
-            self.env["HORIZON_SHADER_PACK"] = pack.name
-        if world:
-            shutil.copytree(world, self.home / "saves" / "T")
-
+        # Set before allocating, so a constructor that fails part way can still close cleanly.
+        self.home_root = self.sock_dir = self.socket = self.pid_dir = None
+        self.game_pid = self.xvfb = self.xvfb_display = None
         try:
+            self.home_root = Path(tempfile.mkdtemp(prefix="hz-scenes-", dir=SCRATCH))
+            self.pid_dir = self.home_root / "pids"
+            self.pid_dir.mkdir()
+            # Unix socket paths must stay under ~108 characters: a short scratch folder when needed.
+            sock_base = SCRATCH
+            if len(str(sock_base)) >= 80 and Path("/tmp").is_dir():
+                sock_base = Path("/tmp")
+            self.sock_dir = Path(tempfile.mkdtemp(prefix="hz", dir=sock_base))
+            self.socket = self.sock_dir / "ctl.sock"
+            self.home = self.home_root / "home"
+            for sub in ("home", "launcher", "data", "config"):
+                (self.home_root / sub).mkdir(parents=True, exist_ok=True)
+            self.env = lab.game_env(
+                HORIZON_HOME=self.home,
+                HORIZON_LAUNCHER_HOME=self.home_root / "launcher",
+                XDG_DATA_HOME=self.home_root / "data",
+                XDG_CONFIG_HOME=self.home_root / "config",
+            )
+            (self.home / "shaderpacks").mkdir(parents=True, exist_ok=True)
+            if pack is not None:
+                if pack.is_dir():
+                    shutil.copytree(pack, self.home / "shaderpacks" / pack.name)
+                else:
+                    shutil.copy(pack, self.home / "shaderpacks")
+                self.env["HORIZON_SHADER_PACK"] = pack.name
+            if world:
+                shutil.copytree(world, self.home / "saves" / "T")
+
             display = self.start_display()
             if display is not None:
                 self.env.pop("WAYLAND_DISPLAY", None)
@@ -291,8 +310,9 @@ class Session:
             game_args = ["--width", str(width), "--height", str(height), "--no-pause"]
             if not visible:
                 game_args.append("--offscreen")
-            if resources:
-                game_args += ["--resources", str(Path(resources).resolve())]
+            prepared = Path(resources).resolve() if resources else prepared_resources(self.game_path)
+            if prepared is not None:
+                game_args += ["--resources", str(prepared)]
             launch = ["launch", "--world", "T", "--seed", str(seed), "--creative", "--wait",
                       "--game", str(self.pid_wrapper(self.game_path)), *game_args]
             reply = self.ctl(*launch, timeout=300)
@@ -330,10 +350,12 @@ class Session:
         return wrapper
 
     def own_game_pid(self):
-        try:
-            return int((self.pid_dir / "game").read_text().strip())
-        except (OSError, ValueError):
-            return self.game_pid
+        if self.pid_dir is not None:
+            try:
+                return int((self.pid_dir / "game").read_text().strip())
+            except (OSError, ValueError):
+                pass
+        return self.game_pid
 
     def start_display(self):
         """An Xvfb of our own on Linux, or None.
@@ -411,21 +433,16 @@ class Session:
         return None
 
     def wait_loaded(self, limit=180):
-        """Until the player exists, no chunk is pending and the server level is loaded."""
-        end = time.time() + limit
-        while time.time() < end:
-            status = self.ctl("status")
-            if (status.get("player") is not None and status.get("pending_chunks") == 0
-                    and (status.get("server") or {}).get("loaded") is not False):
-                return True
-            time.sleep(1)
-        return False
+        """Until horizon-ctl wait-ready: player, view chunks and terrain are all ready."""
+        reply = self.ctl("wait-ready", limit, timeout=limit + 30)
+        return not reply.get("error")
 
     def close(self):
-        try:
-            self.ctl("quit", timeout=15)
-        except Exception:
-            pass
+        if self.socket is not None:
+            try:
+                self.ctl("quit", timeout=15)
+            except Exception:
+                pass
         pid = self.own_game_pid()
         if pid:
             end = time.time() + 10  # `quit` saves the world first
@@ -449,8 +466,9 @@ class Session:
             self.xvfb.terminate()
             self.xvfb.wait()
             self.xvfb = None
-        shutil.rmtree(self.home_root, ignore_errors=True)
-        shutil.rmtree(self.sock_dir, ignore_errors=True)
+        for folder in (self.home_root, self.sock_dir):
+            if folder is not None:
+                shutil.rmtree(folder, ignore_errors=True)
         if self.desktop_x and not DESKTOP_X.exists():
             gone.append(DESKTOP_X.name)
         if gone:
@@ -474,12 +492,18 @@ def wait_weather(session, changed_at, name, weather):
         time.sleep(need / 20)
         return
     reached = session.wait_ticks(changed_at + need)
+    if reached is None:
+        raise SystemExit(f"{name}: the weather did not settle within {need} ticks of the change")
     print(f"{name}: weather {weather} from tick {changed_at}, settled by tick {reached}",
           file=sys.stderr, flush=True)
 
 
-def place_scene(session, scene, hidden):
-    """Setup commands, camera, dimension, time and weather for one scene."""
+def place_scene(session, scene, hidden, sample_ticks=False):
+    """Setup commands, camera, dimension, time and weather for one scene.
+
+    Returns the tick counter just after the weather command (None when not sampled), so the
+    weather wait starts there rather than before the setup and teleport.
+    """
     for command in scene["setup"]:
         session.command(command)
     session.command("gamemode spectator")
@@ -489,12 +513,15 @@ def place_scene(session, scene, hidden):
     # The overworld's clock: `time set` has none in the Nether or the End (26.3).
     session.command(f"execute in minecraft:overworld run time set {scene['time']}")
     session.command(f"weather {scene['weather']}")
+    changed_at = session.ticks() if sample_ticks else None
     if not hidden:
         session.ctl("key", "f1", "tap")
     time.sleep(1)
-    session.wait_loaded(120)
+    if not session.wait_loaded(120):
+        raise SystemExit(f"{scene['name']}: the world did not finish loading in 120 s")
     # The view again, after loading: a teleport into new chunks can settle late.
     session.ctl("look", str(scene["yaw"]), str(scene["pitch"]))
+    return changed_at
 
 
 def pregen(spec_path, displays=None, resources=None, game=None, ctl=None):
@@ -512,14 +539,34 @@ def pregen(spec_path, displays=None, resources=None, game=None, ctl=None):
             x, y, z = scene["pos"]
             session.command(f"execute in {scene['dimension']} run tp @s {x} {y} {z}")
             time.sleep(1)
-            session.wait_loaded(240)
+            if not session.wait_loaded(240):
+                raise SystemExit(f"{scene['name']}: the world did not finish loading in 240 s")
             print("generated", scene["name"], flush=True)
         session.command("execute in minecraft:overworld run tp @s 0 100 0")
-        session.wait_loaded(240)
-        session.ctl("save", timeout=120)
+        if not session.wait_loaded(240):
+            raise SystemExit("the world did not finish loading in 240 s after returning to spawn")
+        reply = session.ctl("save", timeout=120)
+        if not reply.get("ok"):
+            raise SystemExit(f"the world did not save: {reply.get('error') or reply}")
         target = world_for(spec_path)
-        shutil.rmtree(target, ignore_errors=True)
-        shutil.copytree(session.home / "saves" / "T", target)
+        staging = target.with_name(target.name + ".new")
+        previous = target.with_name(target.name + ".old")
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(previous, ignore_errors=True)
+        try:
+            shutil.copytree(session.home / "saves" / "T", staging)
+        except BaseException:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+        if target.exists():
+            target.rename(previous)
+        try:
+            staging.rename(target)
+        except BaseException:
+            if previous.exists():
+                previous.rename(target)
+            raise
+        shutil.rmtree(previous, ignore_errors=True)
         print("saved", target)
     finally:
         session.close()
@@ -548,17 +595,18 @@ def run(spec_path, out, pack=None, visible=False, only=None, displays=None, reso
         for scene in spec["scenes"]:
             started = time.time()
             changed = scene["weather"] != weather_now
-            changed_at = session.ticks() if changed else None
             weather_now = scene["weather"]
-            place_scene(session, scene, hidden)
+            changed_at = place_scene(session, scene, hidden, changed)
             hidden = True
             if changed:
                 wait_weather(session, changed_at, scene["name"], scene["weather"])
             time.sleep(scene["settle_seconds"])
             if left is None or scene["name"] in left:
                 shot = out / f"{scene['name']}.png"
+                shot.unlink(missing_ok=True)  # a failed capture must not leave an older picture
                 reply = session.ctl("screenshot", str(shot))
-                if not reply.get("ok") and not shot.exists():
+                if not reply.get("ok"):
+                    shot.unlink(missing_ok=True)
                     print(f"WARNING {scene['name']}: screenshot failed: {reply}", file=sys.stderr)
                 ok, camera = camera_matches(scene, session.ctl("state"))
                 cameras[scene["name"]] = camera

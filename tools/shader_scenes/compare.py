@@ -130,9 +130,9 @@ def read_png(path):
                 if (index + 1) * 3 > len(palette):
                     raise PngError(f"{path}: palette index out of range")
                 pixels += palette[index * 3:index * 3 + 3]
-        elif color == 4:
+        elif color == 4:  # grey+alpha, over black
             for i in range(width):
-                value = line[i * 2]
+                value = line[i * 2] * line[i * 2 + 1] // 255
                 pixels += bytes((value, value, value))
         else:  # RGBA, over black
             for i in range(width):
@@ -246,13 +246,15 @@ def compare_dirs(horizon_dir, reference_dir, scenes=None, size=(64, 36), thresho
             entry["missing"] = "horizon"
         if entry["reference"] is None:
             entry["missing"] = "reference" if entry["missing"] is None else "both"
-        if entry["horizon"] and entry["reference"]:
-            first = downscale(read_png(horizon_png), size)
-            second = downscale(read_png(reference_png), size)
+        first = downscale(read_png(horizon_png), size) if entry["horizon"] else None
+        second = downscale(read_png(reference_png), size) if entry["reference"] else None
+        if first is not None:
+            entry["horizon_flags"] = flags(first)
+        if second is not None:
+            entry["reference_flags"] = flags(second)
+        if first is not None and second is not None:
             entry["difference"] = round(mean_difference(first, second), 2)
             entry["over_threshold"] = entry["difference"] > threshold
-            entry["horizon_flags"] = flags(first)
-            entry["reference_flags"] = flags(second)
         entries.append(entry)
     ranked = sorted((entry for entry in entries if entry["difference"] is not None),
                     key=lambda entry: -entry["difference"])
@@ -276,13 +278,16 @@ def markdown(report):
     lines += ["| Scene | Difference | Horizon | Reference |", "| --- | --- | --- | --- |"]
     entries = sorted(report["scenes"], key=lambda entry: (entry["difference"] is None,
                                                           -(entry["difference"] or 0)))
+    unavailable = {None: "no picture", "horizon": "no horizon",
+                   "reference": "no reference", "both": "no pictures"}
     for entry in entries:
-        difference = ("no reference" if entry["difference"] is None else
+        difference = (unavailable[entry["missing"]] if entry["difference"] is None else
                       f"{entry['difference']:.2f}" + (" (over)" if entry["over_threshold"] else ""))
-        reference = (", ".join(entry["reference_flags"]) if entry["reference"] is not None
-                     else "missing")
-        lines.append(f"| {entry['scene']} | {difference} | "
-                     f"{', '.join(entry['horizon_flags']) or 'ok'} | {reference or 'ok'} |")
+        horizon = (", ".join(entry["horizon_flags"]) or "ok") if entry["horizon"] is not None \
+            else "missing"
+        reference = (", ".join(entry["reference_flags"]) or "ok") \
+            if entry["reference"] is not None else "missing"
+        lines.append(f"| {entry['scene']} | {difference} | {horizon} | {reference} |")
     missing = [entry["scene"] for entry in report["scenes"] if entry["missing"]]
     if missing:
         lines += ["", f"Missing a picture: {', '.join(missing)}."]
