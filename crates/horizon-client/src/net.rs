@@ -2333,7 +2333,10 @@ fn configure(
                 if p.channel == horizon_protocol::fullbright::CHANNEL
                     && horizon_protocol::fullbright::is_allowed(&p.data) =>
             {
-                let _ = send.send(Event::FullbrightAllowed);
+                // Past the budget like the reconfiguring notice: a full play queue must not
+                // drop the permission for the whole session.
+                send.send_over_budget(Event::FullbrightAllowed)
+                    .map_err(|refused| refusal(refused, lang))?;
             }
             cfg::Clientbound::CustomPayload(p) if p.channel == crate::datapack_net::CHANNEL => {
                 crate::datapack_net::accept_chunk(&p.data).map_err(Reason::plain)?;

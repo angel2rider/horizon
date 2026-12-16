@@ -19,9 +19,9 @@ pub fn allowed_payload() -> Vec<u8> {
     vec![1]
 }
 
-/// Whether `data` after the channel allows fullbright.
+/// Whether `data` after the channel allows fullbright: exactly the one allow byte.
 pub fn is_allowed(data: &[u8]) -> bool {
-    data.first() == Some(&1)
+    data == [1u8].as_slice()
 }
 
 #[cfg(test)]
@@ -34,6 +34,7 @@ mod tests {
         assert!(!is_allowed(&[]));
         assert!(!is_allowed(&[0]));
         assert!(!is_allowed(&[2]));
+        assert!(!is_allowed(&[1, 0]));
         assert!(!is_allowed(b"true"));
     }
 }

@@ -285,6 +285,10 @@ pub struct Config {
     /// `[entities]` (docs/server.md): mob settings passed to the game; written only when it isn't the default.
     #[serde(default, skip_serializing_if = "Entities::is_default")]
     pub entities: Entities,
+    /// `[client]` (docs/server.md): what a joining Horizon client may use, read by the game; written only
+    /// when it isn't the default.
+    #[serde(default, skip_serializing_if = "Client::is_default")]
+    pub client: Client,
     /// `[exploits]` (docs/server.md): opt-in vanilla item-duplication toggles, read by the game; written only when not default.
     #[serde(default, skip_serializing_if = "Exploits::is_default")]
     pub exploits: Exploits,
@@ -424,6 +428,22 @@ pub struct Combat {
     pub legacy: bool,
 }
 impl Combat {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// `[client]`: what a joining Horizon client may use that another's server otherwise holds off. The game reads
+/// it from the same file (horizon-server-files/src/client.rs, docs/server.md), so the supervisor only has to keep
+/// it; without this section it would refuse a file that has one as unknown. Off by default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Client {
+    /// Let Horizon clients use fullbright on this server: the server lifts the client's hold, and each
+    /// player's own switch still decides.
+    pub allow_fullbright: bool,
+}
+impl Client {
     fn is_default(&self) -> bool {
         *self == Self::default()
     }
@@ -1300,6 +1320,7 @@ pub fn render(config: &Config) -> String {
         "combat",
         "biome_regions",
         "entities",
+        "client",
         "exploits",
         "regions",
         "mod_http",
@@ -2212,6 +2233,22 @@ words_file = \"../a.txt\"
         assert!(Config::parse("[entities]\ndab_max_tick_freq = 0\n").is_err());
         assert!(Config::parse("[entities]\ndab_activation_dist_mod = 99\n").is_err());
         assert!(Config::parse("[entities]\ndap = true\n").is_err());
+    }
+
+    #[test]
+    fn fullbright_for_clients_is_off_unless_its_section_turns_it_on() {
+        // docs/server.md: the game reads [client] itself (horizon-server-files/src/client.rs); the
+        // supervisor keeps the section rather than refusing the file as unknown.
+        assert!(!Config::default().client.allow_fullbright);
+        assert!(!TEMPLATE.lines().any(|l| l.trim() == "[client]"));
+        let on = Config::parse(&format!("{TEMPLATE}\n[client]\nallow_fullbright = true\n")).unwrap();
+        assert!(on.client.allow_fullbright);
+        // Kept when the file is written again, and left out while off.
+        assert_eq!(Config::parse(&render(&on)).unwrap(), on);
+        let off = render(&Config::default());
+        assert!(!off.lines().any(|l| l.trim() == "[client]"), "{off}");
+        assert!(Config::parse("[client]\nallow_fullbright = 1\n").is_err());
+        assert!(Config::parse("[client]\nallow_everything = true\n").is_err());
     }
 
     #[test]
