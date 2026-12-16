@@ -3530,7 +3530,8 @@ mod tests {
                 event: &mut mod_api::ExplosionPositionsEvent<'_>,
             ) -> mod_api::Flow {
                 event.blocks.clear();
-                event.blocks.push([1, 64, 1]);
+                // [2, 64, 1] is out of reach of the rays: only the listener can hit it.
+                event.blocks.push([2, 64, 1]);
                 mod_api::Flow::Cancel
             }
         }
@@ -3553,9 +3554,13 @@ mod tests {
                 }
                 game.explode(None, [1.5, 64.5, 1.5], 3.0, ExplosionSource::default())
                     .unwrap();
-                assert_eq!(game.world.block(1, 64, 1), game.world.air);
                 assert_eq!(
                     game.world.block(2, 64, 1),
+                    game.world.air,
+                    "the listener's position is hit"
+                );
+                assert_eq!(
+                    game.world.block(1, 64, 1),
                     stone,
                     "only the given position is hit"
                 );
