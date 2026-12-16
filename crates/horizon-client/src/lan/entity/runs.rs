@@ -258,7 +258,14 @@ impl Entities {
                     }
                 }
                 if !heads.is_empty() {
-                    v.out.extend(head_sync_body(std::mem::take(&mut heads)));
+                    // The reader takes several messages: a batch past MAX_HEADS is split
+                    // rather than dropped, or its entities keep the quantized yaw until
+                    // each one turns again.
+                    for chunk in std::mem::take(&mut heads)
+                        .chunks(horizon_protocol::head_rotation_sync::MAX_HEADS)
+                    {
+                        v.out.extend(head_sync_body(chunk.to_vec()));
+                    }
                 }
                 if runs && v.sources.is_none() {
                     // Only this client's last run into each chunk pays for the whole
