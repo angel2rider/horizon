@@ -508,7 +508,21 @@ fn installable<'a>(index: &Index, p: &'a index::Project) -> Option<&'a index::Ve
     }
 }
 
+/// Why a group cannot install for this game: every member is blocked, and the
+/// reason is the primary's when it has one, else the first blocked member's.
+/// A group with any installable member, primary or companion, is not blocked.
 fn blocked(index: &Index, p: &index::Project) -> Option<Blocked> {
+    if p.companion_of.is_some() {
+        return blocked_single(index, p);
+    }
+    let group = index.group_of(p);
+    if group.iter().any(|m| installable(index, m).is_some()) {
+        return None;
+    }
+    blocked_single(index, p).or_else(|| group.iter().find_map(|m| blocked_single(index, m)))
+}
+
+fn blocked_single(index: &Index, p: &index::Project) -> Option<Blocked> {
     let for_game: Vec<&index::Version> = p.versions.iter().filter(|v| v.game == GAME).collect();
     if for_game.is_empty() || installable(index, p).is_some() {
         return None;
@@ -558,8 +572,21 @@ fn built_for(index: &Index, p: &index::Project, blocked: Option<&Blocked>) -> Op
 }
 
 fn project_of(index: &Index, p: &index::Project) -> Option<Project> {
-    let mut game_versions: Vec<String> = p.versions.iter().map(|v| v.game.clone()).collect();
-    game_versions.dedup();
+    // A primary card's versions are its group's: a companion's game version
+    // counts toward the one card.
+    let group = if p.companion_of.is_none() {
+        index.group_of(p)
+    } else {
+        vec![p]
+    };
+    let mut game_versions = Vec::new();
+    for m in group {
+        for v in &m.versions {
+            if !game_versions.contains(&v.game) {
+                game_versions.push(v.game.clone());
+            }
+        }
+    }
     // Versions for this game, none of which this Horizon may install: say why, once, here.
     let why = blocked(index, p);
     let built_for = built_for(index, p, why.as_ref());
