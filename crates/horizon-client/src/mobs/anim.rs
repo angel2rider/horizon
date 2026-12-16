@@ -896,8 +896,8 @@ fn pose_arm(p: &mut Poses, pose: ArmPose, right: bool, h: &Hum) {
 /// & HUD option only reaches it through `horizon-extras` (the game crate),
 /// so a plain client or a harness never turns it on.
 pub use crate::mobs::crouch_pose::{
-    attachment_y as legacy_crouch_attachment_y, enabled as legacy_crouch_pose,
-    set as set_legacy_crouch_pose,
+    attachment_y as legacy_crouch_attachment_y, attachment_y_for as legacy_crouch_attachment_y_for,
+    enabled as legacy_crouch_pose, set as set_legacy_crouch_pose,
 };
 /// The crouch branch's part offsets, in model units: the body pitch, the
 /// arms' added pitch, and each part's added y and z. Vanilla 26.3's

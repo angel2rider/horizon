@@ -42,5 +42,10 @@ pub(super) fn offsets() -> CrouchOffsets {
 /// moves from its vanilla crouch offset: the torso's y against vanilla's.
 /// 0 unless the legacy pose is on.
 pub fn attachment_y() -> f32 {
-    if enabled() { BODY_Y - 3.2 } else { 0.0 }
+    attachment_y_for(enabled())
+}
+
+/// [`attachment_y`] for a caller that already knows whether the legacy pose is selected.
+pub fn attachment_y_for(legacy: bool) -> f32 {
+    if legacy { BODY_Y - 3.2 } else { 0.0 }
 }
