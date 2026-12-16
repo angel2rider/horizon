@@ -101,6 +101,11 @@ impl Blocks {
     }
     fn put(&mut self, block: u64, bytes: Arc<[u8]>) {
         self.clock += 1;
+        // Two readers can finish the same cold block: keep one copy, refreshed.
+        if let Some(i) = self.held.iter().position(|(at, _, _)| *at == block) {
+            self.held[i] = (block, self.clock, bytes);
+            return;
+        }
         if self.held.len() == BLOCKS {
             let oldest = (0..BLOCKS)
                 .min_by_key(|&i| self.held[i].1)
@@ -715,6 +720,16 @@ mod tests {
         );
         assert_eq!(held(), before, "a read as large as a block takes no block");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Two readers that finish the same cold block keep one copy of it.
+    #[test]
+    fn a_block_finished_twice_is_kept_once() {
+        let mut blocks = Blocks::default();
+        blocks.put(7, Arc::from(&b"first"[..]));
+        blocks.put(7, Arc::from(&b"second"[..]));
+        assert_eq!(blocks.held.len(), 1);
+        assert_eq!(&*blocks.get(7).unwrap(), b"second");
     }
 
     /// A file from another preparation, damaged, or a link from another
