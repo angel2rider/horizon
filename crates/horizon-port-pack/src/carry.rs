@@ -1934,9 +1934,18 @@ pub fn carry(
         let Some((ns, path)) = kind.split_once(':') else {
             continue;
         };
+        // The type names a folder under machine/: no component may climb out of it.
+        if !crate::machine::safe_path(path) {
+            continue;
+        }
+        let bytes = serde_json::to_vec_pretty(&machine).unwrap_or_default();
+        // The loader refuses a declaration file this big, and the whole mod with it.
+        if bytes.len() as u64 > horizon_mod_package::content::MAX_FILE {
+            continue;
+        }
         write(
             &inside.join(format!("data/{ns}/horizon/machine/{path}.json")),
-            &serde_json::to_vec_pretty(&machine).unwrap_or_default(),
+            &bytes,
         )?;
         report.machines += 1;
         report.machine_recipes += machine.recipes.len();
@@ -2013,12 +2022,23 @@ fn recipe_off(
     }
 }
 
-/// The item a recipe makes: `result.id` (1.21 and later), `result.item` or a bare id.
-fn recipe_result(recipe: &Value) -> Option<&str> {
-    let r = &recipe["result"];
-    r.as_str()
-        .or_else(|| r["id"].as_str())
-        .or_else(|| r["item"].as_str())
+/// The items a recipe makes, from every output key the machine converter reads
+/// (`result`, `output`, `results`, `outputs`): a bare id, an object's `id` or `item`, or a list
+/// of them.
+fn recipe_results(recipe: &Value) -> Vec<&str> {
+    ["result", "output", "results", "outputs"]
+        .iter()
+        .filter_map(|key| recipe.get(*key))
+        .flat_map(|v| match v {
+            Value::Array(list) => list.iter().collect::<Vec<&Value>>(),
+            one => vec![one],
+        })
+        .filter_map(|v| {
+            v.as_str()
+                .or_else(|| v["id"].as_str())
+                .or_else(|| v["item"].as_str())
+        })
+        .collect()
 }
 
 /// Moves the recipes whose result is an undeclared item of the mod's own namespaces from
@@ -2069,12 +2089,15 @@ fn unregistered_recipes(
                 else {
                     continue;
                 };
-                let Some(result) = recipe_result(&recipe) else {
+                let results = recipe_results(&recipe);
+                if results.is_empty() {
                     continue;
-                };
-                let unknown = result
-                    .split_once(':')
-                    .is_some_and(|(n, _)| owned.contains(&n) && !declared.contains(result));
+                }
+                let unknown = results.iter().any(|result| {
+                    result
+                        .split_once(':')
+                        .is_some_and(|(n, _)| owned.contains(&n) && !declared.contains(*result))
+                });
                 if !unknown {
                     continue;
                 }

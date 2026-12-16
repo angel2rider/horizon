@@ -23,13 +23,23 @@ const TIMES: [&str; 5] = [
 /// The keys it names its energy cost with, in FE.
 const ENERGIES: [&str; 5] = ["energy", "energy_cost", "energy_required", "power", "fe"];
 
+/// Whether a recipe type's path is a plain folder path under `machine/`: components
+/// that are not empty, `.`, `..`, or a separator of another system.
+pub fn safe_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.split('/').all(|part| {
+            !matches!(part, "" | "." | "..") && !part.contains('\\') && !part.contains(':')
+        })
+}
+
 /// One machine recipe from a recipe file, if it is a plain processing recipe:
 /// inputs 26.3 can match, outputs, and a positive time. `kind` is its recipe type.
 pub fn recipe(kind: &str, v: &Value) -> Option<MachineRecipe> {
     if kind.starts_with("minecraft:") {
         return None;
     }
-    let inputs = inputs(INPUTS.iter().find_map(|k| v.get(*k))?)?;
+    let (key, value) = INPUTS.iter().find_map(|k| Some((*k, v.get(*k)?)))?;
+    let inputs = inputs(key, value)?;
     if !inputs.iter().all(input) {
         return None;
     }
@@ -75,12 +85,16 @@ pub fn machines<'a>(
     out
 }
 
+/// The keys that name one ingredient, which may itself list alternatives.
+const SINGULAR_INPUTS: [&str; 2] = ["input", "ingredient"];
+
 /// One field's inputs: each entry of a list is a slot (1.21.1's `ingredients`),
 /// converted to 26.3's form ([crate::carry::ingredient]); a single value is one
-/// slot. None when a slot has no 26.3 form (a custom ingredient type).
-fn inputs(v: &Value) -> Option<Vec<Value>> {
+/// slot, and a list under a singular key is one slot of alternatives. None
+/// when a slot has no 26.3 form (a custom ingredient type).
+fn inputs(key: &str, v: &Value) -> Option<Vec<Value>> {
     let slots: Vec<&Value> = match v {
-        Value::Array(list) => list.iter().collect(),
+        Value::Array(list) if !SINGULAR_INPUTS.contains(&key) => list.iter().collect(),
         one => vec![one],
     };
     slots.into_iter().map(crate::carry::ingredient).collect()
@@ -103,12 +117,18 @@ fn input(v: &Value) -> bool {
 }
 
 /// One field's outputs: each entry of a list is an output, a single value one.
+/// All or nothing: one output with no 26.3 form leaves none, so the recipe is
+/// not carried with the rest of its outputs silently missing.
 fn outputs(v: &Value) -> Vec<MachineOutput> {
     let entries: Vec<&Value> = match v {
         Value::Array(list) => list.iter().collect(),
         one => vec![one],
     };
-    entries.into_iter().filter_map(output).collect()
+    entries
+        .into_iter()
+        .map(output)
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 /// One output: a bare item id, or an object with `id` (26.3) or `item` (1.21.1),
@@ -125,16 +145,21 @@ fn output(v: &Value) -> Option<MachineOutput> {
             if !namespaced_id(id) {
                 return None;
             }
-            let count = o
-                .get("count")
-                .and_then(Value::as_u64)
-                .unwrap_or(1)
-                .clamp(1, 99) as u32;
-            let chance = o
-                .get("chance")
-                .and_then(Value::as_f64)
-                .map(|c| c as f32)
-                .filter(|c| c.is_finite() && (0.0..=1.0).contains(c));
+            // A default only when the field is absent: a value the declaration
+            // can't hold refuses the output instead of becoming another one.
+            let count = match o.get("count") {
+                None => 1,
+                Some(c) => u32::try_from(c.as_u64()?)
+                    .ok()
+                    .filter(|c| (1..=99).contains(c))?,
+            };
+            let chance = match o.get("chance") {
+                None => None,
+                Some(c) => {
+                    let c = c.as_f64()? as f32;
+                    (c.is_finite() && (0.0..=1.0).contains(&c)).then_some(c)?
+                }
+            };
             Some(MachineOutput {
                 id: id.to_owned(),
                 count,
@@ -225,6 +250,83 @@ mod tests {
             "result": "gem:block"
         });
         assert_eq!(recipe("gem:crafting", &crafting), None);
+    }
+
+    #[test]
+    fn a_singular_ingredient_list_is_one_slot_of_alternatives() {
+        let v = json!({
+            "type": "gem:smelting",
+            "ingredient": ["minecraft:coal", "minecraft:charcoal"],
+            "result": "minecraft:torch",
+            "time": 20
+        });
+        assert_eq!(
+            recipe("gem:smelting", &v).unwrap().inputs,
+            [json!(["minecraft:coal", "minecraft:charcoal"])]
+        );
+        // A list-valued key still means one slot per entry.
+        let v = json!({
+            "type": "gem:crushing",
+            "ingredients": ["minecraft:iron_ore", "minecraft:gold_ore"],
+            "result": "gem:dust",
+            "time": 20
+        });
+        assert_eq!(
+            recipe("gem:crushing", &v).unwrap().inputs,
+            [json!("minecraft:iron_ore"), json!("minecraft:gold_ore")]
+        );
+    }
+
+    #[test]
+    fn an_unsupported_output_leaves_the_recipe_alone() {
+        // The fluid has no 26.3 machine output form: the sand alone would lie.
+        let v = json!({
+            "type": "gem:press",
+            "input": "minecraft:gravel",
+            "outputs": ["minecraft:sand", {"fluid": "example:oil", "amount": 1000}],
+            "time": 20
+        });
+        assert_eq!(recipe("gem:press", &v), None);
+    }
+
+    #[test]
+    fn an_out_of_range_count_or_chance_leaves_the_recipe_alone() {
+        for bad in [
+            json!({"item": "minecraft:sand", "count": 100}),
+            json!({"item": "minecraft:sand", "count": 0}),
+            json!({"item": "minecraft:sand", "chance": -0.1}),
+            json!({"item": "minecraft:sand", "chance": 1.5}),
+        ] {
+            let v = json!({
+                "type": "gem:press",
+                "input": "minecraft:gravel",
+                "outputs": [bad],
+                "time": 20
+            });
+            assert_eq!(recipe("gem:press", &v), None, "{bad}");
+        }
+        let v = json!({
+            "type": "gem:press",
+            "input": "minecraft:gravel",
+            "outputs": [{"item": "minecraft:sand", "count": 99, "chance": 1.0}],
+            "time": 20
+        });
+        let out = recipe("gem:press", &v).unwrap().outputs;
+        assert_eq!((out[0].count, out[0].chance), (99, Some(1.0)));
+    }
+
+    #[test]
+    fn a_type_path_stays_under_the_machine_folder() {
+        assert!(safe_path("processing/crushing"));
+        assert!(safe_path("alloy-smelter"));
+        assert!(!safe_path(""));
+        assert!(!safe_path("../escaped"));
+        assert!(!safe_path("a/../../b"));
+        assert!(!safe_path("/abs"));
+        assert!(!safe_path("a//b"));
+        assert!(!safe_path("a/./b"));
+        assert!(!safe_path("a\\b"));
+        assert!(!safe_path("a:b"));
     }
 
     #[test]
