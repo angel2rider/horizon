@@ -1,7 +1,9 @@
 //! The `explosion_positions` hook: declarations the mod API generator reads (see `hooks/mod.rs`).
 
 pub trait Hooks {
-    /// An explosion at `center` with `radius` is about to calculate the block
+    /// An explosion described by `explosion` (the same `ExplosionStart`
+    /// `explosion_start` hears: dimension, center, radius, fire, interaction,
+    /// damage type, source and owner) is about to calculate the block
     /// positions its rays reach (`ServerExplosion.calculateExplodedPositions`),
     /// before `explosion_detonate`, entity damage or any block break.
     /// `blocks` starts empty. To supply the positions instead of vanilla's walk,

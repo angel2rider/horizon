@@ -2,7 +2,9 @@ use super::*;
 
 /// The hook points. Each does nothing in Horizon.
 impl Game<'_> {
-    /// An explosion at `center` with `radius` is about to calculate the block
+    /// An explosion described by `explosion` (the same `ExplosionStart`
+    /// `explosion_start` hears: dimension, center, radius, fire, interaction,
+    /// damage type, source and owner) is about to calculate the block
     /// positions its rays reach (`ServerExplosion.calculateExplodedPositions`),
     /// before `explosion_detonate`, entity damage or any block break.
     /// `blocks` starts empty. To supply the positions instead of vanilla's walk,
@@ -15,11 +17,10 @@ impl Game<'_> {
     /// (Carpet-style optimized explosions). Server-side.
     pub(in crate::game) fn native_explosion_positions(
         &mut self,
-        center: [f64; 3],
-        radius: f32,
+        explosion: &ExplosionStart<'_>,
         blocks: &mut Vec<[i32; 3]>,
         handled: &mut bool,
     ) {
-        self.fire_explosion_positions(center, radius, blocks, handled);
+        self.fire_explosion_positions(explosion, blocks, handled);
     }
 }

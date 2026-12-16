@@ -118,7 +118,8 @@ blast takes up to about 280 steps). A radius of 0 or below finds no blocks and
 hurts no one, but `explosion_start` still hears it and players still see it;
 `explosion_detonate` only runs from a radius of 0.00001.
 
-A listener at `explosion_positions` may take over the walk: fill the event's
+A listener at `explosion_positions` receives the same `ExplosionStart` as
+`explosion_start` and may take over the walk: fill the event's
 `blocks` and return `Flow::Cancel`, and the blast uses exactly those positions
 (each once, inside the build height and coordinate range), skipping the rays,
 their resistance reads and their random draws. `Flow::Continue` keeps vanilla's

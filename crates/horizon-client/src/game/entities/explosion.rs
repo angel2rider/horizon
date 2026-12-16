@@ -966,7 +966,7 @@ impl Game<'_> {
         // listener takes over, keeps only positions a ray could have found, once.
         let mut given = Vec::new();
         let mut handled = false;
-        self.native_explosion_positions(center, radius, &mut given, &mut handled);
+        self.native_explosion_positions(explosion, &mut given, &mut handled);
         if handled {
             let mut seen = HashSet::new();
             given.retain(|pos| {
@@ -3533,7 +3533,10 @@ mod tests {
     #[ignore = "daily"]
     fn a_listener_supplies_the_explosion_positions() {
         use crate::game::native_entity_refs::tests::with_game;
-        struct Positions;
+        struct Positions {
+            seen: std::sync::Arc<std::sync::Mutex<Option<(String, [f64; 3], f32)>>>,
+        }
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(None));
         #[mod_api::__subscriptions]
         impl mod_api::Hooks for Positions {
             fn explosion_positions(
@@ -3541,14 +3544,24 @@ mod tests {
                 _: &mut dyn mod_api::ServerHost,
                 event: &mut mod_api::ExplosionPositionsEvent<'_>,
             ) -> mod_api::Flow {
+                *self.seen.lock().unwrap() = Some((
+                    event.explosion.dimension.to_string(),
+                    event.explosion.center,
+                    event.explosion.radius,
+                ));
                 event.blocks.clear();
                 // [2, 64, 1] is out of reach of the rays: only the listener can hit it.
                 event.blocks.push([2, 64, 1]);
                 mod_api::Flow::Cancel
             }
         }
-        let mods: mod_api::Mods =
-            vec![mod_api::ModEntry::new("positions", Box::new(Positions))].into();
+        let mods: mod_api::Mods = vec![mod_api::ModEntry::new(
+            "positions",
+            Box::new(Positions {
+                seen: std::sync::Arc::clone(&seen),
+            }),
+        )]
+        .into();
         mod_platform::testing::with_mods(mods, || {
             with_game(|game| {
                 game.world.chunks.insert(
@@ -3566,6 +3579,11 @@ mod tests {
                 }
                 game.explode(None, [1.5, 64.5, 1.5], 3.0, ExplosionSource::default())
                     .unwrap();
+                assert_eq!(
+                    *seen.lock().unwrap(),
+                    Some(("minecraft:overworld".to_string(), [1.5, 64.5, 1.5], 3.0)),
+                    "the listener receives the ExplosionStart context"
+                );
                 assert_eq!(
                     game.world.block(2, 64, 1),
                     game.world.air,
