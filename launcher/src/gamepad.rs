@@ -285,13 +285,17 @@ pub(crate) fn start() -> Option<async_channel::Receiver<Press>> {
             loop {
                 // Asleep until a pad changes, unless what is held acts again by itself.
                 let timeout = reader.busy().then_some(TICK);
+                let waited = Instant::now();
                 if gilrs.next_event_blocking(timeout).is_some() {
                     while gilrs.next_event().is_some() {}
-                } else if timeout.is_none() {
-                    // Blocking with no timeout came back empty at once: gilrs' event thread
-                    // is gone (on macOS its HID manager would not open), and waiting on it
-                    // again would spin this thread flat out.
-                    std::thread::sleep(TICK);
+                } else {
+                    let rest = TICK.saturating_sub(waited.elapsed());
+                    if !rest.is_zero() {
+                        // Blocking returned empty early: gilrs' event thread is gone (on macOS its
+                        // HID manager would not open or exited), so sleep the rest of the tick
+                        // instead of spinning and flooding Scroll while busy().
+                        std::thread::sleep(rest);
+                    }
                 }
                 for press in reader.read(held(&gilrs), Instant::now()) {
                     if tx.send_blocking(press).is_err() {
