@@ -167,6 +167,9 @@ impl Game<'_> {
         let index = self.fake_guest_index(player)?;
         let body = self.native_bot_tick(player, input)?;
         let result = simulated_move(&body);
+        // The tick's own state, as the guest record keeps it for the next call and for the
+        // server's tick: a shift input, and a double jump's flight.
+        let (sneaking, flying) = (body.shift_key_down, body.flying);
         let host = self.lan.as_mut()?;
         host.hub.guests.update(index, |g| {
             g.previous_position = g.position;
@@ -176,6 +179,8 @@ impl Game<'_> {
             g.head_yaw = body.yaw;
             g.on_ground = result.on_ground;
             g.sprinting = result.sprinting;
+            g.sneaking = sneaking;
+            g.abilities.flying = flying;
             g.input = input_flags(&input);
             g.motion = Some(Box::new(body));
         });
@@ -558,6 +563,22 @@ mod tests {
                     applied.velocity[1],
                     applied.velocity[2]
                 )
+            );
+            let mut sneaking = input(0.0, 0.0);
+            sneaking.sneak = true;
+            game.player_apply_move(fake, sneaking).unwrap();
+            let after = game
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guests
+                .iter()
+                .find(|g| g.uuid == 999)
+                .unwrap();
+            assert!(
+                after.sneaking && after.motion.as_ref().unwrap().shift_key_down,
+                "the guest keeps the shift input the tick applied"
             );
             assert!(
                 game.player_apply_move(player, turned).is_none(),
