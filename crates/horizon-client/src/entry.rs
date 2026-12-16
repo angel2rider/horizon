@@ -111,7 +111,6 @@ pub fn start<G>(
     } = startup;
     runtime_environment::capture(&launch);
     horizon_threads::configure_allocator();
-    horizon_chat_filter::install();
     // The controller glyphs' provider: Horizon's own, until a platform crate registers its own.
     horizon_client::pad_glyph::install();
     // Splitscreen's app, until its crate registers it (spec #14206).
