@@ -115,6 +115,8 @@ LAUNCHER_PATHS = [
     "packaging/linux/",
     # launcher.yml's macOS build packages Horizon.app and the .dmg with packaging/macos/package.sh.
     "packaging/macos/",
+    # The patched gpui-fast dependency (launcher/Cargo.toml, [patch.crates-io]) is compiled into the launcher.
+    "third_party/gpui-fast/",
 ]
 # What counts toward a launcher release (player_facing). Deliberately narrower than LAUNCHER_PATHS: the checks must see
 # every crate the launcher compiles, but a release for each change to the other 26 (horizon-world, horizon-core...)

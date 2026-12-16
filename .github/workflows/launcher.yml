@@ -72,6 +72,7 @@ on:
       - 'packaging/icons/**'
       - 'packaging/linux/**'
       - 'packaging/macos/**'
+      - 'third_party/gpui-fast/**'
       - '.github/workflows/launcher.yml'
   schedule:
     - cron: '7-59/10 * * * *'
