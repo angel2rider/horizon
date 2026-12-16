@@ -234,7 +234,8 @@ With `post_opaque`, `opaque_color` and `opaque_depth` hold the sky, solid terrai
 
 ```wgsl
 let uv = input.uv;
-let bed = depth_at(uv);
+let bed_size = vec2<i32>(textureDimensions(opaque_depth));
+let bed = textureLoad(opaque_depth, clamp(vec2<i32>(uv * vec2<f32>(bed_size)), vec2<i32>(0), bed_size - 1), 0);
 let surface = textureLoad(scene_depth, vec2<i32>(uv * vec2<f32>(textureDimensions(scene_depth))), 0);
 let under_water = surface > bed;
 ```

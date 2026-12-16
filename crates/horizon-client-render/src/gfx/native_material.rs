@@ -1053,7 +1053,11 @@ impl NativeMaterial {
                                 depth: Depth| {
                     let mut constants = constants.clone();
                     if staged {
-                        let translucent = fragment == "horizon_material_fs_translucent";
+                        let translucent = matches!(
+                            fragment,
+                            "horizon_material_fs_translucent"
+                                | "horizon_material_fs_translucent_mask"
+                        );
                         constants.push((
                             "horizon_material_translucent",
                             f64::from(u8::from(translucent)),
@@ -1216,9 +1220,14 @@ impl NativeMaterial {
                     )
                 });
                 let flat_mask = match (&paged, mask) {
-                    (Some(layout), true) => Some(flat_with(
+                    // As the flat translucent draw (`flat`): its vertex entry and buffers,
+                    // the world's colour blended, the mask written unblended.
+                    (Some(layout), true) => Some(pipeline(
                         layout,
+                        "horizon_material_vs_flat",
+                        &[Some(vertices.clone())],
                         "horizon_material_fs_translucent_mask",
+                        blend,
                         1,
                         Depth::Write,
                     )),
@@ -1543,12 +1552,11 @@ impl super::native_pack::NativePack {
                     msaa: d.msaa.as_ref(),
                 }),
             surface: m.writes_surface.then_some(&self.frame.surface_view),
-            mask: m
-                .pipelines
+            mask: pipelines
                 .translucent_mask
                 .as_ref()
                 .map(|p| (p, &self.frame.mask_view)),
-            flat_mask: m.pipelines.flat_mask.as_ref(),
+            flat_mask: pipelines.flat_mask.as_ref(),
             reads_opaque: self.frame.reads_opaque,
             frame,
         })
