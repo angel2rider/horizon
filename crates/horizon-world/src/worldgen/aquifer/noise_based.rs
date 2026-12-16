@@ -166,9 +166,6 @@ pub struct NoiseBasedAquifer<P, F, B> {
     bands: Vec<Option<([i32; 3], Cells)>>,
     fluid_bands: Vec<Option<FluidBand>>,
     skip_above_y: i32,
-    /// Threshold probed once at construction (see `air_above_y`); the picker
-    /// and `skip_above_y` never change afterwards.
-    air_above: Option<i32>,
     schedule: bool,
 }
 impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquifer<P, F, B> {
@@ -252,7 +249,6 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             },
             fluid_bands: Vec::new(),
             skip_above_y: 0,
-            air_above: None,
             schedule: false,
         };
         let max_surface = result
@@ -267,14 +263,6 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
             .wrapping_add(8);
         let skip_grid = max_surface.wrapping_add(12).div_euclid(12).wrapping_add(1);
         result.skip_above_y = skip_grid.wrapping_mul(12).wrapping_add(11).wrapping_sub(1);
-        // Probe the picker once here, in the same three positions the lazy
-        // accessor used, instead of on every chunk fill: the picker is
-        // immutable and `skip_above_y` is final from this point on.
-        let center = result.picker.compute([0, i32::MAX, 0]);
-        let east = result.picker.compute([i32::MAX, i32::MAX, i32::MAX]);
-        let west = result.picker.compute([i32::MIN, i32::MAX, i32::MIN]);
-        result.air_above = (center.level == east.level && center.level == west.level)
-            .then(|| result.skip_above_y.max(center.level));
         Ok(result)
     }
     /// Read-only diagnostic state; enumeration never populates a cache.
@@ -301,10 +289,13 @@ impl<P: FluidPicker, F: PositionalRandom, B: AquiferBlockStates> NoiseBasedAquif
     }
     /// The y above which a non-positive density is the global fluid's air. The
     /// vanilla fluid rules depend only on y; a picker that varies with x/z keeps
-    /// the per-block call by answering `None`. Cached at construction, since
-    /// neither the picker nor `skip_above_y` changes after `new`.
+    /// the per-block call by answering `None`.
     pub fn air_above_y(&self) -> Option<i32> {
-        self.air_above
+        let center = self.picker.compute([0, i32::MAX, 0]);
+        let east = self.picker.compute([i32::MAX, i32::MAX, i32::MAX]);
+        let west = self.picker.compute([i32::MIN, i32::MAX, i32::MIN]);
+        (center.level == east.level && center.level == west.level)
+            .then(|| self.skip_above_y.max(center.level))
     }
     fn sample(
         &self,
@@ -973,54 +964,6 @@ mod tests {
                 assert_eq!(fast.is_water(state), names.is_water(state), "{id}");
             }
         }
-    }
-
-    /// Counting picker: the air-above threshold is probed at construction,
-    /// and repeated accessor calls ask the picker no more.
-    #[derive(Debug)]
-    struct CountingPicker {
-        inner: GlobalFluidPicker,
-        calls: Arc<std::sync::atomic::AtomicUsize>,
-    }
-    impl FluidPicker for CountingPicker {
-        fn compute(&self, position: [i32; 3]) -> FluidStatus {
-            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.inner.compute(position)
-        }
-    }
-
-    #[test]
-    fn air_above_y_is_probed_once_at_construction() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let registry = registry(&STATES);
-        let air = registry.default_state("minecraft:air").unwrap();
-        let water = registry.default_state("minecraft:water").unwrap();
-        let lava = registry.default_state("minecraft:lava").unwrap();
-        let calls = Arc::new(AtomicUsize::new(0));
-        let picker = CountingPicker {
-            inner: GlobalFluidPicker::new(63, water, lava, air),
-            calls: calls.clone(),
-        };
-        let mut context = SamplerContext::cached();
-        let aquifer = NoiseBasedAquifer::new(
-            samplers(),
-            picker,
-            LegacyPositionalRandom::new(7),
-            RegistryAquiferBlockStates::new(&registry).unwrap(),
-            DensityVolume::new([16, 384, 16], [0, -64, 0], [1; 3]).unwrap(),
-            &mut context,
-        )
-        .unwrap();
-        let after_new = calls.load(Ordering::SeqCst);
-        assert!(after_new > 0, "construction probes the picker");
-        let want = Some(aquifer.skip_sampling_above_y().max(63));
-        assert_eq!(aquifer.air_above_y(), want);
-        assert_eq!(aquifer.air_above_y(), want);
-        assert_eq!(
-            calls.load(Ordering::SeqCst),
-            after_new,
-            "the accessor does not probe again"
-        );
     }
 
     /// A cheap, position-dependent stand-in for a noise root, spread over
