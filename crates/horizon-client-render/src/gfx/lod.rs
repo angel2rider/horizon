@@ -660,6 +660,12 @@ impl Renderer {
             .add(meshes, removed, cutout);
     }
 
+    /// Whether queued tile meshes (and the removals joining them) are still
+    /// waiting for `upload_lods`: a release should wait for them too.
+    pub fn lod_batch_pending(&self) -> bool {
+        self.lod_pending.is_some()
+    }
+
     /// Uploads queued tile meshes for about `budget` (at least one), then,
     /// once all are in, fades them in over the tiles they replace.
     pub fn upload_lods(&mut self, budget: Duration) {

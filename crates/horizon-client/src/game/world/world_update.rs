@@ -609,7 +609,9 @@ impl Game<'_> {
             // The smaller view a render distance drop asked for has settled:
             // give the peak's memory back once more, now the freed sections
             // and meshes have left every thread's heap (#19332).
-            if release_due && !arriving && !meshing && !sampling {
+            // Far-tile removals are applied when the LOD upload batch drains
+            // (`finish_batch`), so a batch still uploading is not settled either.
+            if release_due && !arriving && !meshing && !sampling && !renderer.lod_batch_pending() {
                 self.release_when_settled = false;
                 self.release_last_unload = None;
                 renderer.release_settled_memory();

@@ -221,6 +221,9 @@ impl Game<'_> {
         let far = self.far_terrain_choice().0;
         if far < self.applied_far_distance {
             self.release_when_settled = true;
+            // Armed afresh, as a render distance shrink is: a timestamp left from an
+            // unfinished cycle would let the release run before the tile removals.
+            self.release_last_unload = None;
             horizon_threads::release_everywhere();
         }
         self.applied_far_distance = far;
