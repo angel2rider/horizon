@@ -18,10 +18,10 @@
 //! public selectors on them. The fixture platform is pinned to `PLATFORMS[0]`
 //! (linux/x86_64) so results do not depend on the host.
 
-use horizon_launcher::backend::{self, InstallCause, Release, PLATFORMS};
+use horizon_launcher::backend::{self, InstallCause, PLATFORMS, Release};
 use horizon_launcher::{github_mods, nightly};
 use horizon_release_sign::dist::{self, Releases};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -355,6 +355,7 @@ fn build_releases(dist: &Releases, asset_name: &str, game: bool) -> Vec<Release>
             }),
             prerelease: false,
             nightly: None,
+            minecraft: t.minecraft.clone(),
         })
         .collect();
     out.sort_by(|a, b| backend::compare_versions(&b.tag, &a.tag));
@@ -500,13 +501,22 @@ fn canonical(f: &Fixture, mods_updates: &[String]) -> Summary {
         launcher_sorted.join(","),
         asset_hits
             .iter()
-            .map(|h| format!("{}:{}:{}", h["game_hits"], h["game_bytes"], h["launcher_hits"]))
+            .map(|h| format!(
+                "{}:{}:{}",
+                h["game_hits"], h["game_bytes"], h["launcher_hits"]
+            ))
             .collect::<Vec<_>>()
             .join(","),
         backend::latest(&f.game).map_or("", |r| &r.tag),
         tags_of(&installable).join(","),
-        stable.iter().map(|s| s.tag.clone()).collect::<Vec<_>>().join(","),
-        nightly::stable_target(&f.game).as_ref().map_or("", |r| r.tag.as_str()),
+        stable
+            .iter()
+            .map(|s| s.tag.clone())
+            .collect::<Vec<_>>()
+            .join(","),
+        nightly::stable_target(&f.game)
+            .as_ref()
+            .map_or("", |r| r.tag.as_str()),
         tag_of(&backend::horizon_update(&f.game, &f.installed)),
         tag_of(&backend::launcher_update(&f.launcher)),
         after_update,
