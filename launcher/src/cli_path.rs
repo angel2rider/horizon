@@ -87,48 +87,120 @@ fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 
+/// Whether `bytes` already has a line this module wrote.
+fn has_line_bytes(bytes: &[u8]) -> bool {
+    bytes
+        .split(|&b| b == b'\n')
+        .any(|line| line.trim_ascii_end().ends_with(MARK.as_bytes()))
+}
+
 /// Whether `text` already has a line this module wrote.
 pub fn has_line(text: &str) -> bool {
-    text.lines().any(|line| line.trim_end().ends_with(MARK))
+    has_line_bytes(text.as_bytes())
+}
+
+/// `bytes` with `line` at its end, or None when it (or another Horizon PATH line) is there.
+fn add_line_bytes(bytes: &[u8], line: &str) -> Option<Vec<u8>> {
+    if has_line_bytes(bytes) {
+        return None;
+    }
+    let mut out = bytes.to_vec();
+    if !out.is_empty() && !out.ends_with(b"\n") {
+        out.push(b'\n');
+    }
+    out.extend_from_slice(line.as_bytes());
+    out.push(b'\n');
+    Some(out)
 }
 
 /// `text` with `line` at its end, or None when it (or another Horizon PATH line) is there.
 pub fn add_line(text: &str, line: &str) -> Option<String> {
-    if has_line(text) {
-        return None;
-    }
-    let mut out = text.to_owned();
-    if !out.is_empty() && !out.ends_with('\n') {
-        out.push('\n');
-    }
-    out.push_str(line);
-    out.push('\n');
-    Some(out)
+    add_line_bytes(text.as_bytes(), line)
+        .map(|bytes| String::from_utf8(bytes).expect("valid UTF-8 inputs stay UTF-8"))
 }
 
-/// `text` without the line this module wrote; everything else stays.
-pub fn remove_line(text: &str) -> String {
-    let mut out = String::new();
-    for line in text.split_inclusive('\n') {
-        if !line.trim_end().ends_with(MARK) {
-            out.push_str(line);
+/// `bytes` without the line this module wrote; everything else (including non-UTF-8 bytes) stays.
+fn remove_line_bytes(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for line in bytes.split_inclusive(|&b| b == b'\n') {
+        if !line.trim_ascii_end().ends_with(MARK.as_bytes()) {
+            out.extend_from_slice(line);
         }
     }
     out
 }
 
-/// Whether `text` already puts `dir` (or the usual `$HOME/.local/bin`) on the PATH. A
-/// comment only mentions it: it changes nothing when the shell starts.
-fn mentions_dir(text: &str, dir: &Path) -> bool {
+/// `text` without the line this module wrote; everything else stays.
+pub fn remove_line(text: &str) -> String {
+    String::from_utf8(remove_line_bytes(text.as_bytes())).expect("valid UTF-8 input stays UTF-8")
+}
+
+/// Portion of a shell line before an unquoted `#` comment.
+fn strip_shell_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    let mut prev_ws = true;
+    for (i, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            prev_ws = false;
+            continue;
+        }
+        match ch {
+            '\\' if !in_single => {
+                escaped = true;
+                prev_ws = false;
+            }
+            '\'' if !in_double => {
+                in_single = !in_single;
+                prev_ws = false;
+            }
+            '"' if !in_single => {
+                in_double = !in_double;
+                prev_ws = false;
+            }
+            '#' if !in_single && !in_double && prev_ws => return &line[..i],
+            c => prev_ws = c.is_whitespace(),
+        }
+    }
+    line
+}
+
+/// Whether a shell code line modifies PATH (POSIX/bash/zsh/fish).
+fn modifies_path(code: &str) -> bool {
+    if code.contains("PATH=")
+        || code.contains("PATH+=")
+        || code.contains("path=(")
+        || code.contains("path+=(")
+        || code.contains("fish_add_path")
+        || code.contains("fish_user_paths")
+    {
+        return true;
+    }
+    // Fish `set [-gx ...] PATH ...`
+    let mut words = code.split_whitespace();
+    words.next() == Some("set") && words.any(|w| w == "PATH")
+}
+
+/// Whether `bytes` already puts `dir` (or the usual `$HOME/.local/bin`) on the PATH.
+/// Comments and unrelated variables (such as `XDG_BIN_HOME`) do not count.
+fn mentions_dir_bytes(bytes: &[u8], dir: &Path) -> bool {
     let dir = dir.to_string_lossy();
-    text.lines()
-        .map(str::trim_start)
-        .filter(|line| !line.starts_with('#'))
-        .any(|line| {
-            line.contains(dir.as_ref())
-                || line.contains("$HOME/.local/bin")
-                || line.contains("~/.local/bin")
-        })
+    bytes.split(|&b| b == b'\n').any(|raw| {
+        let line = String::from_utf8_lossy(raw);
+        let code = strip_shell_comment(&line);
+        modifies_path(code)
+            && (code.contains(dir.as_ref())
+                || code.contains("$HOME/.local/bin")
+                || code.contains("${HOME}/.local/bin")
+                || code.contains("~/.local/bin"))
+    })
+}
+
+#[cfg(test)]
+fn mentions_dir(text: &str, dir: &Path) -> bool {
+    mentions_dir_bytes(text.as_bytes(), dir)
 }
 
 /// Whether `exe` lives somewhere that stays when this session ends: not inside a mounted
@@ -177,9 +249,9 @@ fn install_in(
     let mut startup = None;
     if !on_path(&dir, path) {
         let file = startup_file(shell, home);
-        let text = match fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        let bytes = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(e) => {
                 return Err(trf(
                     "Could not read {path}: {error}",
@@ -190,8 +262,11 @@ fn install_in(
                 ));
             }
         };
-        let line = (!mentions_dir(&text, &dir)).then(|| path_line(&dir, shell));
-        if let Some(next) = line.as_deref().and_then(|line| add_line(&text, line)) {
+        let line = (!mentions_dir_bytes(&bytes, &dir)).then(|| path_line(&dir, shell));
+        if let Some(next) = line
+            .as_deref()
+            .and_then(|line| add_line_bytes(&bytes, line))
+        {
             if let Some(parent) = file.parent() {
                 fs::create_dir_all(parent).map_err(|e| {
                     trf(
@@ -218,12 +293,39 @@ fn install_in(
     Ok(Installed { link, startup })
 }
 
-/// Writes `text` to `file` through a temporary file beside it, then renames it into place:
-/// a write that fails leaves the player's profile as it was, never truncated.
-fn write_file(file: &Path, text: &str) -> io::Result<()> {
-    let temp = file.with_extension("horizon-tmp");
-    fs::write(&temp, text)?;
-    if let Err(e) = fs::rename(&temp, file) {
+fn temp_path_beside(target: &Path) -> PathBuf {
+    let mut name = target
+        .file_name()
+        .map(OsStr::to_os_string)
+        .unwrap_or_default();
+    name.push(format!(".horizon-tmp.{}", std::process::id()));
+    target.with_file_name(name)
+}
+
+/// Writes `bytes` to `file` atomically through a temporary file beside the resolved target.
+/// Symlinked startup files (such as dotfiles) are written through to their target so the link
+/// stays intact, and existing file permissions are preserved.
+fn write_file(file: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (target, perms) = match fs::metadata(file) {
+        Ok(meta) => (fs::canonicalize(file)?, Some(meta.permissions())),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            if fs::symlink_metadata(file).is_ok_and(|meta| meta.file_type().is_symlink()) {
+                // Dangling symlink: write through it so its target is created and the link stays.
+                return fs::write(file, bytes);
+            }
+            (file.to_path_buf(), None)
+        }
+        Err(e) => return Err(e),
+    };
+    let temp = temp_path_beside(&target);
+    fs::write(&temp, bytes)?;
+    if let Some(perms) = perms {
+        if let Err(e) = fs::set_permissions(&temp, perms) {
+            let _ = fs::remove_file(&temp);
+            return Err(e);
+        }
+    }
+    if let Err(e) = fs::rename(&temp, &target) {
         let _ = fs::remove_file(&temp);
         return Err(e);
     }
@@ -335,11 +437,21 @@ fn remove_in(home: &Path) -> Result<Removed, String> {
         removed.link = true;
     }
     for file in startup_files(home) {
-        let Ok(text) = fs::read_to_string(&file) else {
-            continue;
+        let bytes = match fs::read(&file) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(trf(
+                    "Could not read {path}: {error}",
+                    &[
+                        ("path", &file.display().to_string()),
+                        ("error", &e.to_string()),
+                    ],
+                ));
+            }
         };
-        let next = remove_line(&text);
-        if next == text {
+        let next = remove_line_bytes(&bytes);
+        if next == bytes {
             continue;
         }
         write_file(&file, &next).map_err(|e| {
@@ -416,7 +528,16 @@ mod tests {
             "export PATH=\"/home/me/.local/bin:$PATH\"",
             dir
         ));
+        assert!(mentions_dir("fish_add_path ~/.local/bin", dir));
+        assert!(mentions_dir("set -gx PATH $HOME/.local/bin $PATH", dir));
         assert!(!mentions_dir("export PATH=\"/usr/bin:$PATH\"", dir));
+        // Unrelated variables and aliases do not put the folder on PATH.
+        assert!(!mentions_dir(
+            "export XDG_BIN_HOME=\"$HOME/.local/bin\"",
+            dir
+        ));
+        assert!(!mentions_dir("alias foo=\"$HOME/.local/bin/foo\"", dir));
+        assert!(!mentions_dir("echo ~/.local/bin # PATH=", dir));
         // A comment mentions it without putting it on the PATH.
         assert!(!mentions_dir("# Add ~/.local/bin later", dir));
         assert!(!mentions_dir(
@@ -550,5 +671,80 @@ mod tests {
         let error = install_in(&exe, home.path(), "/bin/zsh", None).unwrap_err();
         assert!(error.contains("not a link Horizon made"), "{error}");
         assert_eq!(fs::read_to_string(&at).unwrap(), "a real program");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_startup_file_writes_through_and_keeps_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let exe = home
+            .path()
+            .join("Horizon.app/Contents/MacOS/horizon-launcher");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, "").unwrap();
+
+        let dotfiles = home.path().join("dotfiles");
+        fs::create_dir_all(&dotfiles).unwrap();
+        let target = dotfiles.join("zshrc");
+        fs::write(&target, "export FOO=1\n").unwrap();
+        fs::set_permissions(&target, fs::Permissions::from_mode(0o600)).unwrap();
+
+        let zshrc = home.path().join(".zshrc");
+        symlink(&target, &zshrc).unwrap();
+
+        let path = std::env::join_paths(["/usr/bin"]).unwrap();
+        let installed = install_in(&exe, home.path(), "/bin/zsh", Some(&path)).unwrap();
+        assert_eq!(installed.startup, Some(zshrc.clone()));
+        assert!(fs::symlink_metadata(&zshrc)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&zshrc).unwrap(), target);
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(has_line(&fs::read_to_string(&target).unwrap()));
+
+        let removed = remove_in(home.path()).unwrap();
+        assert_eq!(removed.startup, vec![zshrc.clone()]);
+        assert!(fs::symlink_metadata(&zshrc)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(fs::read_link(&zshrc).unwrap(), target);
+        assert_eq!(
+            fs::metadata(&target).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(fs::read_to_string(&target).unwrap(), "export FOO=1\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn non_utf8_startup_file_installs_and_removes_cleanly() {
+        let home = tempfile::tempdir().unwrap();
+        let exe = home
+            .path()
+            .join("Horizon.app/Contents/MacOS/horizon-launcher");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, "").unwrap();
+
+        let original = b"# caf\xe9\nexport FOO=1\n";
+        let zshrc = home.path().join(".zshrc");
+        fs::write(&zshrc, original).unwrap();
+
+        let path = std::env::join_paths(["/usr/bin"]).unwrap();
+        let installed = install_in(&exe, home.path(), "/bin/zsh", Some(&path)).unwrap();
+        assert_eq!(installed.startup, Some(zshrc.clone()));
+        let after_install = fs::read(&zshrc).unwrap();
+        assert!(after_install.starts_with(original));
+        assert!(has_line_bytes(&after_install));
+
+        let removed = remove_in(home.path()).unwrap();
+        assert_eq!(removed.startup, vec![zshrc.clone()]);
+        assert_eq!(fs::read(&zshrc).unwrap(), original);
     }
 }
