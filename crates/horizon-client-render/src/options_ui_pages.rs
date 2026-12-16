@@ -2,7 +2,7 @@
 //! buttons), and the pages crates above the engine register (`horizon_hooks::pages`, docs/layers.md
 //! "Platform registries") with their entries on Horizon Settings. Kept out of options_ui.rs.
 use super::*;
-use crate::pad_glyph::{Glyph, Glyphs};
+use crate::pad_glyph::Glyph;
 use horizon_hooks::pages as added;
 
 /// `selected_key` while a registered page's key waits (`selected_page_key`: page, row).
@@ -226,7 +226,8 @@ impl OptionsUi {
                 Row::Buttons(inactive(caption), Some(change))
             }
             added::Row::PadBind { label, action } => {
-                let glyphs = Glyphs::of(&s.controller, GlyphStyle::Auto);
+                // The family the connected pad shows, as the game resolved it this frame.
+                let glyphs = self.pad_glyphs;
                 let mut message = Glyph::of(gamepad::GlyphOf::Bound(action), &s.controller, glyphs)
                     .map_or_else(
                         || Text::literal(lang::get("key.keyboard.unknown")),
