@@ -409,13 +409,22 @@ impl Game<'_> {
         {
             craft.let_go();
         }
-        let stock = self.pad_recipe_stock();
+        // The book was rebuilt without the recipe: what's in the grid still goes back, and a
+        // result can't be told for the recipe's, so it stays. Count the stock only while the
+        // recipe is still in the book.
+        let in_book = self.pad_recipe_view().index_of(&craft.recipe);
+        if in_book.is_none() {
+            craft.stop();
+        }
+        let stock = in_book.map(|_| self.pad_recipe_stock());
         let result = self.slot_view(200);
         let now = Instant::now();
         let (entry, step) = {
-            let view = self.pad_recipe_view().with_stock(stock);
-            // The book was rebuilt without the recipe: what's in the grid still goes back, and a
-            // result can't be told for the recipe's, so it stays.
+            let view = self.pad_recipe_view();
+            let view = match stock {
+                Some(stock) => view.with_stock(stock),
+                None => view,
+            };
             let entry = view.index_of(&craft.recipe);
             if entry.is_none() {
                 craft.stop();
