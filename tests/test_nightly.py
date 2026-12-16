@@ -1072,7 +1072,8 @@ class KeptRebuildTests(unittest.TestCase):
     KEPT = "nightly-minecraft-26.2-2026-11-12"
 
     def pick(self, spec=TAG, *, sha=SHA, current="c" * 40, ancestor=True, source_tag=True,
-             kept_release=False, kept_tag_ref=False, dated_release=False, lock=None, env_extra=None):
+             kept_release=False, kept_tag_ref=False, dated_release=False, release_error=False, lock=None,
+             env_extra=None):
         def fake_git(*args):
             if args[0] == "ls-remote" and args[-1].startswith("refs/tags/nightly-source/"):
                 return f"{sha}\t{args[-1]}\n" if source_tag else ""
@@ -1088,13 +1089,14 @@ class KeptRebuildTests(unittest.TestCase):
                 return lock if lock is not None else '{"minecraft": {"version": "26.2"}}'
             raise AssertionError(args)
 
-        def fake_gh(*args, check=True):
-            tag = args[2] if len(args) > 2 else ""
+        def fake_release_exists(tag):
+            if release_error:
+                return None
             if tag.startswith("nightly-minecraft-"):
-                return tag if kept_release else ""
+                return kept_release
             if tag == "nightly-2026-11-12":
-                return tag if dated_release else ""
-            return ""
+                return dated_release
+            return False
 
         def stop(repo, issue, text):
             raise SystemExit(text)
@@ -1106,7 +1108,7 @@ class KeptRebuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.chdir(folder), \
                 mock.patch.dict(os.environ, env, clear=True), \
                 mock.patch.object(nightly, "git", fake_git), \
-                mock.patch.object(nightly, "gh", fake_gh), \
+                mock.patch.object(nightly, "release_exists", fake_release_exists), \
                 mock.patch.object(nightly, "is_ancestor", return_value=ancestor), \
                 mock.patch.object(nightly, "output", lambda **kw: outputs.update(kw)), \
                 mock.patch.object(nightly, "stop", side_effect=stop), \
@@ -1163,6 +1165,7 @@ class KeptRebuildTests(unittest.TestCase):
             ({"kept_release": True}, "already published"),
             ({"kept_tag_ref": True}, "exists without a release"),
             ({"dated_release": True}, "is still published"),
+            ({"release_error": True}, "could not be checked"),
             ({"lock": "{}"}, "cannot be read"),
             ({"env_extra": {"NIGHTLY_PRS": "2640"}}, "kept takes no picked pull requests"),
             ({"env_extra": {"NIGHTLY_OFF_MAIN": "true"}}, "off_main does not apply"),
@@ -1174,6 +1177,19 @@ class KeptRebuildTests(unittest.TestCase):
                 self.assertEqual(outputs, {})
                 self.assertIsNone(notes_text)
                 self.assertIn(fragment, error)
+
+    def test_a_failed_release_lookup_is_not_a_missing_release(self):
+        def answer(returncode, text=""):
+            return mock.patch.object(nightly.subprocess, "run",
+                                     return_value=subprocess.CompletedProcess([], returncode, stdout=text, stderr=""))
+
+        with answer(0, '{"tagName": "nightly"}') as run:
+            self.assertTrue(nightly.release_exists("nightly"))
+            self.assertEqual(run.call_args.args[0], ["gh", "release", "view", "nightly", "--json", "tagName"])
+        with answer(1, "release not found"):
+            self.assertFalse(nightly.release_exists("nightly-2026-11-12"))
+        with answer(1, "HTTP 502: Bad Gateway"):
+            self.assertIsNone(nightly.release_exists("nightly"))
 
     def step_run(self, job, name):
         jobs = yaml.safe_load((WORKFLOWS / "nightly-build.yml").read_text())["jobs"]
@@ -1229,14 +1245,17 @@ class KeptRebuildTests(unittest.TestCase):
         jobs = yaml.safe_load((WORKFLOWS / "nightly-build.yml").read_text())["jobs"]
         script = next(s["run"] for s in jobs["publish"]["steps"]
                       if s.get("name", "").startswith("Ready to publish"))
+        stub = "python3() { printf '%s\\n' \"$*\" >> calls; return \"${GATE:-0}\"; }\n"
         for kept_tag, blockers in (("", True), (self.KEPT, False)):
-            with self.subTest(kept=kept_tag), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                env = dict(os.environ, DRY_RUN="false", KEPT_TAG=kept_tag)
-                result = subprocess.run([BASH, "-e", "-c", "python3() { printf '%s\\n' \"$*\" >> calls; }\n" + script],
-                                        cwd=root, env=env, text=True, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual("--blockers" in (root / "calls").read_text(), blockers)
+            for dry_run, gate, ok in (("false", "0", True), ("false", "1", False), ("true", "1", True)):
+                with self.subTest(kept=kept_tag, dry_run=dry_run, gate=gate), \
+                        tempfile.TemporaryDirectory() as folder:
+                    root = Path(folder)
+                    env = dict(os.environ, DRY_RUN=dry_run, KEPT_TAG=kept_tag, GATE=gate)
+                    result = subprocess.run([BASH, "-e", "-c", stub + script], cwd=root, env=env,
+                                            text=True, capture_output=True)
+                    self.assertEqual(result.returncode == 0, ok, result.stderr)
+                    self.assertEqual("--blockers" in (root / "calls").read_text(), blockers)
 class PrebuiltGameSecretsTests(unittest.TestCase):
     """prebuilt-game.yml calls the same sdk-publish.yml as the Nightly: it too passes only the signing keys, and none
     in a dry run, whose commit need not be on main and whose index and verify jobs run that commit's scripts."""

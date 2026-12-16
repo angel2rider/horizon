@@ -77,6 +77,18 @@ def gh(*args: str, check: bool = True) -> str:
     return out.stdout.strip() if out.returncode == 0 else ""
 
 
+def release_exists(tag: str) -> bool | None:
+    """Whether `tag` names a published release: True or False once the lookup answered, None when it
+    failed for any other reason. `gh release view` exits non-zero for a missing release too, so only
+    its not-found answer reads as absent: an error must not publish over a release it cannot see."""
+    out = subprocess.run(["gh", "release", "view", tag, "--json", "tagName"], capture_output=True, text=True)
+    if out.returncode == 0:
+        return True
+    if "not found" in (out.stderr + out.stdout).lower():
+        return False
+    return None
+
+
 def is_ancestor(a: str, b: str) -> bool:
     return subprocess.run(["git", "merge-base", "--is-ancestor", a, b]).returncode == 0
 
@@ -695,11 +707,17 @@ def pick_kept(spec: str) -> None:
         refuse(f"the Minecraft version at {sha[:9]} cannot be read ({error}), and a kept release is named by it, "
                "so it is not guessed")
     kept = kept_tag(version, date)
-    if gh("release", "view", kept, "--json", "tagName", check=False):
+    kept_release = release_exists(kept)
+    if kept_release is None:
+        refuse(f"whether {kept} is published could not be checked: gh failed, and publishing over it is not an option")
+    if kept_release:
         refuse(f"{kept} is already published: this Nightly is kept already, nothing was rebuilt")
     if git("ls-remote", "origin", f"refs/tags/{kept}").strip():
         refuse(f"the tag `{kept}` exists without a release: sort it out by hand before keeping this Nightly")
-    if gh("release", "view", f"nightly-{date}", "--json", "tagName", check=False):
+    dated_release = release_exists(f"nightly-{date}")
+    if dated_release is None:
+        refuse(f"whether nightly-{date} is still published could not be checked: gh failed")
+    if dated_release:
         refuse(f"nightly-{date} is still published: this Nightly is not pruned yet, and prune keeps or expires "
                "it by the usual rule")
     with open("nightly-notes.md", "w") as f:
