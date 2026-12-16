@@ -8570,13 +8570,7 @@ impl Game<'_> {
         // mod hides it in `reload_overlay`: then the frame below draws the
         // world or screen as usual, input stays live (the input gate reads
         // `reload_overlay_hidden`), and the mod's draw rides on its HUD.
-        let reload_frame = self.pack_reload.as_ref().map(|reload| {
-            (
-                reload.progress.line(),
-                reload.progress.fraction(),
-                reload.stage(),
-            )
-        });
+        let reload_frame = self.pack_reload.as_ref().map(PackReload::checkpoint);
         if let Some((line, progress, stage)) = reload_frame {
             let Some(size) = self
                 .renderer
@@ -8592,8 +8586,17 @@ impl Game<'_> {
                 self.native_reload_overlay(progress, stage, line, &mut batch, &mut canceled);
                 draw = canceled.then_some(batch);
             }
+            let was_hidden = self.reload_overlay_hidden;
             self.reload_overlay_hidden = canceled;
             self.reload_overlay_draw = draw;
+            if was_hidden && !canceled {
+                // The stock overlay takes input again: let go of what was pressed
+                // while it was hidden (`KeyMapping.releaseAll`).
+                self.keys.clear();
+                self.physical_keys.clear();
+                self.left = false;
+                self.right = false;
+            }
             if !canceled {
                 let mut hud = HudBatch::new(size, self.settings.gui_scale_inputs());
                 Self::draw_native_loading_overlay(
@@ -9525,16 +9528,7 @@ impl Game<'_> {
         // A mod hiding the reload overlay drew over this frame in
         // `reload_overlay`; its vertices ride on top of the HUD and screen.
         if let Some(mut draw) = self.reload_overlay_draw.take() {
-            let base = hud.vertices.len() as u32;
-            for (range, _) in &mut draw.blends {
-                range.start += base;
-                range.end += base;
-            }
-            hud.blends.append(&mut draw.blends);
-            hud.vertices.append(&mut draw.vertices);
-            hud.patches.append(&mut draw.patches);
-            hud.pictures.append(&mut draw.pictures);
-            hud.inline_profiles.append(&mut draw.inline_profiles);
+            hud.append(&mut draw);
         }
         self.resolve_inline_profiles(&hud.inline_profiles);
         hud

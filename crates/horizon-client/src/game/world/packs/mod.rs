@@ -921,11 +921,13 @@ impl PackReload {
     }
     /// The checkpoint index's `reload_overlay` stage.
     pub(super) fn stage(&self) -> mod_api::ReloadOverlayStage {
-        reload_overlay_stage(
-            self.progress
-                .value
-                .load(std::sync::atomic::Ordering::Relaxed),
-        )
+        reload_overlay_stage(self.progress.checkpoint().0)
+    }
+    /// The overlay's checkpoint once: its line, fraction and stage describe one value,
+    /// not three loads the staging worker may have moved between.
+    pub(super) fn checkpoint(&self) -> (&'static str, f32, mod_api::ReloadOverlayStage) {
+        let (stage, line, fraction) = self.progress.checkpoint();
+        (line, fraction, reload_overlay_stage(stage))
     }
     /// The staged pack once the worker is done and the overlay has had its
     /// second (taken once); none while either is outstanding.
