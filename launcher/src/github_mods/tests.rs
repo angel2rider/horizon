@@ -428,6 +428,7 @@ fn minstalled(id: &str, version: &str, enabled: bool) -> InstalledMod {
         version: version.into(),
         enabled,
         sha256: None,
+        requirements: Vec::new(),
     }
 }
 
@@ -503,6 +504,36 @@ fn enabled_installed_satisfies_and_disabled_installed_is_turned_on() {
         }]
     );
     assert!(plan.needs_approval());
+}
+
+#[test]
+fn an_enabled_installed_mod_is_assumed_and_its_own_requirements_resolve() {
+    let zoom = mnode("zoom", "0.1.0", vec![req("lib", "^1")]);
+    let lib = InstalledMod {
+        requirements: vec![req("core", "^1")],
+        ..minstalled("lib", "1.4.0", true)
+    };
+    let catalogue = FakeCatalogue(vec![(
+        "core".into(),
+        vec![cver("1.2.0", "sha-core12", vec![])],
+    )]);
+    let plan = resolve_plan(&[zoom], &[lib], &[], &catalogue).unwrap();
+    assert_eq!(
+        plan.assumed,
+        vec![TurnOn {
+            id: "lib".into(),
+            version: "1.4.0".into(),
+        }]
+    );
+    assert_eq!(
+        plan.install,
+        vec![ResolvedDep {
+            id: "core".into(),
+            version: "1.2.0".into(),
+            sha256: "sha-core12".into(),
+        }]
+    );
+    assert!(plan.enable.is_empty(), "{plan:?}");
 }
 
 #[test]

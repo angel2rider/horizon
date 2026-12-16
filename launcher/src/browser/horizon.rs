@@ -1090,22 +1090,30 @@ pub fn install_pinned(
 ) -> Result<Vec<installed::Entry>, String> {
     let l = loaded()?;
     let (p, v) = pinned_version(&l.index, id, version, sha256)?;
-    let mut entry =
-        install_version_guarded(&l.index, &l.files, p, v, home, |_| Ok(Some(true)), progress)?;
-    entry.dependency = true;
-    // The entry the guarded install published keeps `dependency: false` (it can't know why it
-    // is being installed): mark it here, under the same lock discipline as every save.
-    let mut list = installed::Installed::load(home)?;
-    let mut marked = false;
-    for e in &mut list.entries {
-        if e.source == SourceId::Horizon && e.project == id {
-            e.dependency = true;
-            marked = true;
-        }
-    }
-    if marked {
-        list.save(home)?;
-    }
+    // A version already installed is reused only when it is the pinned file: an entry that
+    // appeared since planning, or an earlier install of the same version from other bytes, is
+    // refused instead of being turned on.
+    let guard = |path: &Path| {
+        index::check_file(&l.index, p, v, path).map_err(|e| {
+            format!(
+                "{} {} is already installed but is not the pinned file: {e} Remove it first.",
+                p.name, v.version
+            )
+        })?;
+        Ok(Some(true))
+    };
+    // Installed as a dependency in the same publication that adds the entry: a separate save
+    // could fail after the file and enabled setting were already committed.
+    let entry = install_version_with_jars(
+        (&l.index, &l.files),
+        p,
+        v,
+        home,
+        guard,
+        progress,
+        |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
+        true,
+    )?;
     Ok(vec![entry])
 }
 
@@ -1369,9 +1377,16 @@ fn install_version_guarded(
     guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
     progress: &dyn Fn(&str, f32),
 ) -> Result<installed::Entry, String> {
-    install_version_with_jars((index, files), p, v, home, guard, progress, |home, reqs| {
-        crate::jars::prepare(home, reqs, crate::jars::Permission::Allow)
-    })
+    install_version_with_jars(
+        (index, files),
+        p,
+        v,
+        home,
+        guard,
+        progress,
+        |home, reqs| crate::jars::prepare(home, reqs, crate::jars::Permission::Allow),
+        false,
+    )
 }
 
 fn ensure_mod_jars(
@@ -1419,6 +1434,7 @@ fn install_version_with_jars(
         &Path,
         &[horizon_platform::mod_package::manifest::JarRequirement],
     ) -> Result<(), crate::jars::PrepareError>,
+    dependency: bool,
 ) -> Result<installed::Entry, String> {
     let _lock = crate::browser::lock_home(home).map_err(|e| e.to_string())?;
     let project =
@@ -1548,7 +1564,7 @@ fn install_version_with_jars(
         file: relative,
         checksum: format!("SHA-256:{}", v.file.sha256),
         page: project.page.clone(),
-        dependency: false,
+        dependency,
         verdict: Some(trust_label(trust).into()),
         skipped: Vec::new(),
         namespaces: Vec::new(),

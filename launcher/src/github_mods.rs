@@ -392,6 +392,16 @@ fn scratch(name: &str) -> PathBuf {
     native_mods::root().join("github").join(name)
 }
 
+/// A scratch folder no other plan or commit shares: two operations under one launcher folder
+/// must not delete each other's downloads or backups.
+fn unique_scratch(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    scratch(&format!("{name}-{}-{nanos}", std::process::id()))
+}
+
 /// Reads `bytes` as `.hmod`, with the registry's checks, into a file `Packed` names.
 fn checked(bytes: &[u8], dir: &Path) -> Result<Packed, String> {
     let sum = sha256(bytes);
@@ -629,6 +639,8 @@ pub struct InstalledMod {
     pub version: String,
     pub enabled: bool,
     pub sha256: Option<String>,
+    /// What its manifest requires: checked when a requirement is satisfied by it.
+    pub requirements: Vec<Requirement>,
 }
 
 /// A registry mod to install: an exact version, pinned to its file's SHA-256.
@@ -653,6 +665,9 @@ pub struct TurnOn {
 pub struct Plan {
     pub install: Vec<ResolvedDep>,
     pub enable: Vec<TurnOn>,
+    /// Installed mods that satisfied a requirement because they were already on: the commit
+    /// checks they are still on, at that version, before installing against them.
+    pub assumed: Vec<TurnOn>,
 }
 
 impl Plan {
@@ -683,6 +698,7 @@ struct ResolveCtx<'a> {
     done: std::collections::HashSet<String>,
     install: Vec<ResolvedDep>,
     enable: Vec<TurnOn>,
+    assumed: Vec<TurnOn>,
 }
 
 impl ResolveCtx<'_> {
@@ -766,8 +782,22 @@ impl ResolveCtx<'_> {
         }
         if let Some(m) = self.installed.get(req.id.as_str()).copied() {
             if req.matches(&m.version, m.sha256.as_deref()) {
-                if !m.enabled && !self.enable.iter().any(|e| e.id == m.id) {
-                    self.enable.push(TurnOn {
+                // The installed mod's own requirements still have to hold: turning it on
+                // with one missing would fail the build's dependency check.
+                let node = Node {
+                    id: m.id.clone(),
+                    version: m.version.clone(),
+                    sha256: m.sha256.clone(),
+                    requirements: m.requirements.clone(),
+                };
+                self.visit(&node, stack)?;
+                let list = if m.enabled {
+                    &mut self.assumed
+                } else {
+                    &mut self.enable
+                };
+                if !list.iter().any(|e| e.id == m.id) {
+                    list.push(TurnOn {
                         id: m.id.clone(),
                         version: m.version.clone(),
                     });
@@ -836,6 +866,7 @@ pub fn resolve_plan(
         done: Default::default(),
         install: Vec::new(),
         enable: Vec::new(),
+        assumed: Vec::new(),
     };
     let mut stack = Vec::new();
     for node in selected {
@@ -844,6 +875,7 @@ pub fn resolve_plan(
     Ok(Plan {
         install: ctx.install,
         enable: ctx.enable,
+        assumed: ctx.assumed,
     })
 }
 
@@ -872,6 +904,7 @@ pub fn installed_mods(home: &Path) -> Vec<InstalledMod> {
                 enabled: java::is_enabled(home, &id),
                 version: package.manifest.version.clone(),
                 sha256: hash,
+                requirements: requirements_of(&package.manifest),
                 id,
             });
         }
@@ -923,47 +956,50 @@ pub fn plan_for(home: &Path, selected: &[Packed]) -> Result<Plan, String> {
         return Ok(Plan::default());
     }
     let installed = installed_mods(home);
-    let folder = scratch("registry-requirements");
-    let _ = fs::remove_dir_all(&folder);
+    let folder = unique_scratch("registry-requirements");
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let mut fetched: Vec<Node> = Vec::new();
-    loop {
-        let plan = resolve_plan(&selected_nodes, &installed, &fetched, &RegistryCatalogue)?;
-        let pending: Vec<ResolvedDep> = plan
-            .install
-            .iter()
-            .filter(|d| !fetched.iter().any(|n| n.id == d.id))
-            .cloned()
-            .collect();
-        if pending.is_empty() {
-            return Ok(plan);
-        }
-        for dep in pending {
-            let dir = folder.join(format!("{}-{}", dep.id, dep.version));
-            fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-            let path = crate::browser::horizon::fetch_verified(
-                &dep.id,
-                &dep.version,
-                &dep.sha256,
-                &dir,
-                &|_, _| {},
-            )?;
-            let package = horizon_platform::mod_package::Package::read(&path)
-                .map_err(|e| format!("{} {}: {e}", dep.id, dep.version))?;
-            if package.manifest.id != dep.id || package.manifest.version != dep.version {
-                return Err(format!(
-                    "{} {}: the registry file is {} {}, not the mod the index lists.",
-                    dep.id, dep.version, package.manifest.id, package.manifest.version
-                ));
+    let plan = (|| -> Result<Plan, String> {
+        let mut fetched: Vec<Node> = Vec::new();
+        loop {
+            let plan = resolve_plan(&selected_nodes, &installed, &fetched, &RegistryCatalogue)?;
+            let pending: Vec<ResolvedDep> = plan
+                .install
+                .iter()
+                .filter(|d| !fetched.iter().any(|n| n.id == d.id))
+                .cloned()
+                .collect();
+            if pending.is_empty() {
+                return Ok(plan);
             }
-            fetched.push(Node {
-                id: dep.id.clone(),
-                version: dep.version.clone(),
-                sha256: Some(dep.sha256.clone()),
-                requirements: requirements_of(&package.manifest),
-            });
+            for dep in pending {
+                let dir = folder.join(format!("{}-{}", dep.id, dep.version));
+                fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let path = crate::browser::horizon::fetch_verified(
+                    &dep.id,
+                    &dep.version,
+                    &dep.sha256,
+                    &dir,
+                    &|_, _| {},
+                )?;
+                let package = horizon_platform::mod_package::Package::read(&path)
+                    .map_err(|e| format!("{} {}: {e}", dep.id, dep.version))?;
+                if package.manifest.id != dep.id || package.manifest.version != dep.version {
+                    return Err(format!(
+                        "{} {}: the registry file is {} {}, not the mod the index lists.",
+                        dep.id, dep.version, package.manifest.id, package.manifest.version
+                    ));
+                }
+                fetched.push(Node {
+                    id: dep.id.clone(),
+                    version: dep.version.clone(),
+                    sha256: Some(dep.sha256.clone()),
+                    requirements: requirements_of(&package.manifest),
+                });
+            }
         }
-    }
+    })();
+    let _ = fs::remove_dir_all(&folder);
+    plan
 }
 
 /// What a folder held before [`install_planned`] committed, kept to put it back on failure.
@@ -982,11 +1018,17 @@ struct RegistryPrior {
     enabled: bool,
 }
 
-fn backup_of(file: &Path, backup: &Path) -> Option<PathBuf> {
-    file.is_file()
-        .then(|| fs::copy(file, backup).ok())
-        .flatten()
-        .map(|_| backup.to_owned())
+/// The backup holding `file`'s prior bytes, or None when there was no file. A read or copy
+/// failure is an error, never absence: rollback would delete the original it couldn't back up.
+fn backup_of(file: &Path, backup: &Path) -> Result<Option<PathBuf>, String> {
+    match fs::metadata(file) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{}: {e}", file.display())),
+        Ok(_) => {
+            fs::copy(file, backup).map_err(|e| format!("{}: {e}", file.display()))?;
+            Ok(Some(backup.to_owned()))
+        }
+    }
 }
 
 /// Rolls a failed [`install_planned`] back to what each prior snapshot held, best effort: every
@@ -1036,8 +1078,15 @@ fn rollback(
     }
     for prior in registry.iter().rev() {
         let result = (|| -> Result<(), String> {
-            if done_registry.iter().any(|e| e.project == prior.id) {
-                crate::browser::installed::remove(home, &prior.id)?;
+            if done_registry
+                .iter()
+                .any(|e| e.source == crate::browser::SourceId::Horizon && e.project == prior.id)
+            {
+                crate::browser::installed::remove_owned(
+                    home,
+                    crate::browser::SourceId::Horizon,
+                    &prior.id,
+                )?;
             }
             if let Some(entry) = &prior.entry {
                 if let Some(backup) = &prior.backup {
@@ -1090,51 +1139,84 @@ pub fn install_planned(
         }
     }
     let _lock = crate::browser::lock_home(home).map_err(|e| e.to_string())?;
-    let backup_dir = scratch(&format!("{}-rollback", found.commit));
-    let _ = fs::create_dir_all(&backup_dir);
-    let github_priors: Vec<GithubPrior> = selected
+    // Checked against the state the plan was approved for, under the lock: a mod it turns
+    // on, or relies on being on, must not have changed while the approval waited.
+    let now = installed_mods(home);
+    let stale = plan.enable.iter().chain(&plan.assumed).any(|want| {
+        match now.iter().find(|m| m.id == want.id) {
+            None => true,
+            Some(m) => m.version != want.version,
+        }
+    }) || plan
+        .assumed
         .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let file = home.join(INSTALLED).join(format!("{}.hmod", p.id));
-            GithubPrior {
-                enabled: java::is_enabled(home, &p.id),
-                origin: fs::read_to_string(origin_path(home, &p.id)).ok(),
-                backup: backup_of(&file, &backup_dir.join(format!("github-{i}.hmod"))),
-                id: p.id.clone(),
-                file,
-            }
-        })
-        .collect();
-    let listed = crate::browser::installed::Installed::load(home)?;
-    let registry_priors: Vec<RegistryPrior> = plan
-        .install
-        .iter()
-        .enumerate()
-        .map(|(i, dep)| {
-            let entry = listed
-                .find(crate::browser::SourceId::Horizon, &dep.id)
-                .cloned();
-            let (backup, enabled) = match &entry {
-                Some(entry) => (
-                    backup_of(
-                        &home.join(&entry.file),
-                        &backup_dir.join(format!("registry-{i}")),
+        .any(|a| !now.iter().any(|m| m.id == a.id && m.enabled));
+    if stale {
+        return Err("The mods changed since this plan was approved. Check again.".to_owned());
+    }
+    let backup_dir = unique_scratch(&format!("{}-rollback", found.commit));
+    fs::create_dir_all(&backup_dir).map_err(|e| format!("{}: {e}", backup_dir.display()))?;
+    // Every snapshot is taken before anything is written: an unavailable backup aborts the
+    // commit, so a failed update never deletes the mod it couldn't back up.
+    let priors = (|| -> Result<(Vec<GithubPrior>, Vec<RegistryPrior>), String> {
+        let read_origin = |id: &str| match fs::read_to_string(origin_path(home, id)) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", origin_path(home, id).display())),
+        };
+        let github_priors: Vec<GithubPrior> = selected
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let file = home.join(INSTALLED).join(format!("{}.hmod", p.id));
+                Ok(GithubPrior {
+                    enabled: java::is_enabled(home, &p.id),
+                    origin: read_origin(&p.id)?,
+                    backup: backup_of(&file, &backup_dir.join(format!("github-{i}.hmod")))?,
+                    id: p.id.clone(),
+                    file,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let listed = crate::browser::installed::Installed::load(home)?;
+        let registry_priors: Vec<RegistryPrior> = plan
+            .install
+            .iter()
+            .enumerate()
+            .map(|(i, dep)| {
+                let entry = listed
+                    .find(crate::browser::SourceId::Horizon, &dep.id)
+                    .cloned();
+                let (backup, enabled) = match &entry {
+                    Some(entry) => (
+                        backup_of(
+                            &home.join(&entry.file),
+                            &backup_dir.join(format!("registry-{i}")),
+                        )?,
+                        crate::browser::horizon::mod_id(entry)
+                            .is_some_and(|id| java::is_enabled(home, id)),
                     ),
-                    crate::browser::horizon::mod_id(entry)
-                        .is_some_and(|id| java::is_enabled(home, id)),
-                ),
-                None => (None, false),
-            };
-            RegistryPrior {
-                id: dep.id.clone(),
-                entry,
-                backup,
-                enabled,
-            }
-        })
-        .collect();
+                    None => (None, false),
+                };
+                Ok(RegistryPrior {
+                    id: dep.id.clone(),
+                    entry,
+                    backup,
+                    enabled,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Ok((github_priors, registry_priors))
+    })();
+    let (github_priors, registry_priors) = match priors {
+        Ok(priors) => priors,
+        Err(e) => {
+            let _ = fs::remove_dir_all(&backup_dir);
+            return Err(e);
+        }
+    };
     let mut done_registry: Vec<crate::browser::installed::Entry> = Vec::new();
+    let mut done_enable: Vec<TurnOn> = Vec::new();
     let commit = (|| -> Result<Vec<Origin>, String> {
         for dep in &plan.install {
             progress(&format!("{} {}", dep.id, dep.version), 0.0);
@@ -1147,7 +1229,10 @@ pub fn install_planned(
             )?);
         }
         for on in &plan.enable {
-            java::set_enabled(home, &on.id, true)?;
+            if !java::is_enabled(home, &on.id) {
+                java::set_enabled(home, &on.id, true)?;
+                done_enable.push(on.clone());
+            }
         }
         selected.iter().map(|p| install(home, found, p)).collect()
     })();
@@ -1157,19 +1242,26 @@ pub fn install_planned(
             Ok(origins)
         }
         Err(e) => {
+            // Only the changes this commit made are undone: an enable it never reached, or a
+            // switch the player flipped while the plan waited, is left as it is.
             let problems = rollback(
                 home,
                 &github_priors,
                 &registry_priors,
                 &done_registry,
-                &plan.enable,
+                &done_enable,
             );
-            let _ = fs::remove_dir_all(&backup_dir);
-            Err(if problems.is_empty() {
-                format!("{e} Nothing was installed.")
+            if problems.is_empty() {
+                let _ = fs::remove_dir_all(&backup_dir);
+                Err(format!("{e} Nothing was installed."))
             } else {
-                format!("{e} Rolling back also failed: {}", problems.join("; "))
-            })
+                // The backups are the only way to restore by hand: keep them.
+                Err(format!(
+                    "{e} Rolling back also failed (backups kept in {}): {}",
+                    backup_dir.display(),
+                    problems.join("; ")
+                ))
+            }
         }
     }
 }

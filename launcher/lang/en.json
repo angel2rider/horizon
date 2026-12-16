@@ -1341,6 +1341,7 @@
   "The horizon-mixins tool {name} can't be used: {why}. Its release is invalid; report it on the game.": "The horizon-mixins tool {name} can't be used: {why}. Its release is invalid; report it on the game.",
   "The horizon-mixins tool {name} doesn't match its release's checksum. Try again.": "The horizon-mixins tool {name} doesn't match its release's checksum. Try again.",
   "The installed pack changed while this update was being checked.": "The installed pack changed while this update was being checked.",
+  "The instance changed since this plan was made. Start again.": "The instance changed since this plan was made. Start again.",
   "The instance's folder as it is, in one zip file.": "The instance's folder as it is, in one zip file.",
   "The instance's version changed. Press Play again.": "The instance's version changed. Press Play again.",
   "The launcher closes while your data is copied and verified, then reopens. Old folders are kept and still use disk space until you verify the move and remove them yourself.": "The launcher closes while your data is copied and verified, then reopens. Old folders are kept and still use disk space until you verify the move and remove them yourself.",

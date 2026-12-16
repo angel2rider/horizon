@@ -93,6 +93,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
                 |_, _, _, dest| fs::write(dest, &jar_v1_bytes).map_err(|e| e.to_string()),
             )
         },
+        false,
     )
     .unwrap();
     assert_eq!(entry.version, "0.1.0");
@@ -119,6 +120,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
                 |_, _, _, _| panic!("must not download when lookup misses"),
             )
         },
+        false,
     )
     .unwrap_err();
     assert!(err.contains("orig_one"), "{err}");
@@ -146,6 +148,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
                 |_, _, _, dest| fs::write(dest, &jar_v1_bytes).map_err(|e| e.to_string()),
             )
         },
+        false,
     )
     .unwrap();
     assert!(jar_v1_path.is_file());
@@ -174,6 +177,7 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
                 |_, _, _, _| Err("network down".into()),
             )
         },
+        false,
     )
     .unwrap_err();
     assert!(err.contains("orig_two"), "{err}");

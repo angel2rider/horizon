@@ -12,8 +12,8 @@ enum Event {
     Resolved(Result<Resolved, String>, Option<String>),
     /// The mods of a source, fetched and checked, when there is a choice to make.
     Fetched(Resolved, Result<Vec<Packed>, String>),
-    /// The chosen mods fetched and checked, and what else they require, for approval.
-    Planned(Resolved, Vec<Packed>, GithubPlan),
+    /// The chosen mods fetched and checked, what else they require, and the home it is for.
+    Planned(Resolved, Vec<Packed>, GithubPlan, PathBuf),
     Installed(Result<String, String>),
 }
 
@@ -24,8 +24,9 @@ enum Stage {
     /// is for.
     Review(Resolved, Option<String>),
     Pick(Resolved, Vec<Packed>),
-    /// The chosen mods and the exact additional versions their requirements resolve to.
-    Plan(Resolved, Vec<Packed>, GithubPlan),
+    /// The chosen mods, the exact additional versions their requirements resolve to, and the
+    /// home the plan was built for (approval is refused once it changes).
+    Plan(Resolved, Vec<Packed>, GithubPlan, PathBuf),
 }
 
 pub(super) struct Github {
@@ -116,7 +117,7 @@ fn planned_or_installed(
 ) -> Result<Event, String> {
     let plan = github_mods::plan_for(home, &chosen)?;
     if plan.needs_approval() {
-        return Ok(Event::Planned(found.clone(), chosen, plan));
+        return Ok(Event::Planned(found.clone(), chosen, plan, home.to_owned()));
     }
     let done = github_mods::install_planned(home, found, &chosen, &plan, &|_, _| {})?;
     Ok(Event::Installed(Ok(installed_message(found, &done, &plan))))
@@ -146,8 +147,8 @@ impl Launcher {
                     }
                 }
                 Event::Fetched(found, Ok(mods)) => self.github.stage = Stage::Pick(found, mods),
-                Event::Planned(found, chosen, plan) => {
-                    self.github.stage = Stage::Plan(found, chosen, plan)
+                Event::Planned(found, chosen, plan, home) => {
+                    self.github.stage = Stage::Plan(found, chosen, plan, home)
                 }
                 Event::Fetched(_, Err(e)) => {
                     self.github.stage = Stage::Idle;
@@ -173,6 +174,11 @@ impl Launcher {
     fn github_resolve(&mut self, link: github_mods::Link, update_of: Option<String>) {
         if self.github.busy() {
             return;
+        }
+        // A new request replaces the waiting approval: release its download instead of
+        // leaving it behind with no Cancel action.
+        if let Stage::Plan(found, ..) = &self.github.stage {
+            github_mods::discard(found);
         }
         self.github.message = None;
         self.github.stage = Stage::Working(trf(
@@ -249,7 +255,24 @@ impl Launcher {
 
     /// Commits an approved plan: the registry mods it installs (checked again under their
     /// pins), the installed mods it turns on and the chosen GitHub mods, all or nothing.
-    fn github_approve(&mut self, found: Resolved, chosen: Vec<Packed>, plan: GithubPlan) {
+    fn github_approve(
+        &mut self,
+        found: Resolved,
+        chosen: Vec<Packed>,
+        plan: GithubPlan,
+        plan_home: PathBuf,
+    ) {
+        // The plan names exact versions for the instance it was built for: approving it in
+        // another instance would install into one and describe the other.
+        if plan_home != self.mods.home() {
+            github_mods::discard(&found);
+            self.github.stage = Stage::Idle;
+            self.github.message = Some(Err(tr(
+                "The instance changed since this plan was made. Start again.",
+            )
+            .into()));
+            return;
+        }
         self.github.stage = Stage::Working(tr("Installing…").into());
         let home = self.mods.home();
         let tx = self.github.tx.clone();
@@ -357,9 +380,9 @@ impl Launcher {
                 panel = panel.child(self.github_choice(&found, &mods, cx));
                 self.github.stage = Stage::Pick(found, mods);
             }
-            Stage::Plan(found, chosen, plan) => {
-                panel = panel.child(self.github_plan(&found, &chosen, &plan, cx));
-                self.github.stage = Stage::Plan(found, chosen, plan);
+            Stage::Plan(found, chosen, plan, home) => {
+                panel = panel.child(self.github_plan(&found, &chosen, &plan, &home, cx));
+                self.github.stage = Stage::Plan(found, chosen, plan, home);
             }
         }
         match &self.github.message {
@@ -475,6 +498,7 @@ impl Launcher {
         found: &Resolved,
         chosen: &[Packed],
         plan: &GithubPlan,
+        home: &Path,
         cx: &mut Context<Self>,
     ) -> Div {
         let t = self.theme;
@@ -490,8 +514,12 @@ impl Launcher {
                 .collect();
             lines = lines.child(trf("Turned on: {mods}", &[("mods", &mods.join(", "))]));
         }
-        let (approve_found, approve_chosen, approve_plan) =
-            (found.clone(), chosen.to_vec(), plan.clone());
+        let (approve_found, approve_chosen, approve_plan, approve_home) = (
+            found.clone(),
+            chosen.to_vec(),
+            plan.clone(),
+            home.to_owned(),
+        );
         let cancel_found = found.clone();
         plate(&t)
             .flex()
@@ -522,6 +550,7 @@ impl Launcher {
                                 approve_found.clone(),
                                 approve_chosen.clone(),
                                 approve_plan.clone(),
+                                approve_home.clone(),
                             );
                             cx.notify();
                         })),
