@@ -15,7 +15,7 @@ use std::{
     io::{self, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -30,7 +30,7 @@ const MAX_HANDSHAKE: usize = 8 * 1024;
 const MAX_MESSAGE: usize = 8 * 1024 * 1024;
 /// How long dialing a configured server may take.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long a write to a browser that stopped reading may block the tunnel.
+/// How long a write to a peer that stopped reading may block the tunnel.
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const BUFFER: usize = 32 * 1024;
 
@@ -60,7 +60,8 @@ fn loopback() -> SocketAddr {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Destination {
-    /// The path a browser asks for (`/survival` reaches `/survival`).
+    /// The path a browser asks for (`/survival` reaches `/survival`): ASCII letters, digits,
+    /// `-`, `.`, `_` or `~`, and not only dots (a browser normalizes those away).
     pub name: String,
     /// Where that name goes: `host:port`, as a Minecraft client would give it.
     pub address: String,
@@ -85,9 +86,13 @@ impl Config {
         let mut routes = BTreeMap::new();
         for destination in &self.servers {
             let name = destination.name.trim();
-            if name.is_empty() || name.contains('/') || name.chars().any(char::is_whitespace) {
+            let url_safe = name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~'));
+            if name.is_empty() || !url_safe || name.chars().all(|c| c == '.') {
                 return Err(format!(
-                    "gateway: {:?} is not a server name (no spaces or '/')",
+                    "gateway: {:?} is not a server name (ASCII letters, digits, '-', '.', '_' or \
+                     '~', and not only dots)",
                     destination.name
                 ));
             }
@@ -187,6 +192,7 @@ fn handle(mut client: TcpStream, routes: &BTreeMap<String, SocketAddr>) {
     let _ = client.set_write_timeout(Some(SEND_TIMEOUT));
     let _ = client.set_nodelay(true);
     let _ = server.set_nodelay(true);
+    let _ = server.set_write_timeout(Some(SEND_TIMEOUT));
     if upgrade(&mut client, &request.key).is_err() {
         return;
     }
@@ -293,7 +299,7 @@ fn refuse(stream: &mut TcpStream, code: u16, reason: &str, body: &str) -> io::Re
 fn tunnel(link: &Link, server: TcpStream) -> io::Result<()> {
     let mut from_server = server.try_clone()?;
     let mut to_server = server.try_clone()?;
-    let closing = AtomicBool::new(false);
+    let closing = Mutex::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let mut buffer = [0u8; BUFFER];
@@ -301,7 +307,7 @@ fn tunnel(link: &Link, server: TcpStream) -> io::Result<()> {
                 match from_server.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if write_frame(link, BINARY, &buffer[..n]).is_err() {
+                        if write_unless_closing(link, closing, BINARY, &buffer[..n]).is_err() {
                             break;
                         }
                     }
@@ -310,7 +316,7 @@ fn tunnel(link: &Link, server: TcpStream) -> io::Result<()> {
                 }
             }
             // The browser's close, then end both sides so its reader stops too.
-            close(link, &closing, &1000u16.to_be_bytes());
+            close(link, closing, &1000u16.to_be_bytes());
             link.shutdown();
         });
         let ended = pump_client(link, &mut to_server, &closing);
@@ -320,17 +326,47 @@ fn tunnel(link: &Link, server: TcpStream) -> io::Result<()> {
     })
 }
 
-/// Sends a close frame unless the other direction already ended the WebSocket: after a Close
-/// frame, RFC 6455 says an endpoint sends no more.
-fn close(link: &Link, closing: &AtomicBool, code: &[u8]) {
-    if !closing.swap(true, Ordering::SeqCst) {
+/// Whether a Close frame has gone out. After one, RFC 6455 says an endpoint sends no more, so
+/// every write to the browser checks this and writes under the same lock.
+type Closing = Mutex<bool>;
+
+/// Writes a frame to the browser unless the WebSocket is closing. The check and the write share
+/// the lock, so no frame can slip out after a Close.
+fn write_unless_closing(
+    link: &Link,
+    closing: &Closing,
+    opcode: u8,
+    payload: &[u8],
+) -> io::Result<()> {
+    let closed = closing.lock().unwrap();
+    if *closed {
+        return Err(io::Error::new(
+            io::ErrorKind::BrokenPipe,
+            "the WebSocket is closing",
+        ));
+    }
+    write_frame(link, opcode, payload)
+}
+
+/// Sends a close frame unless the other direction already ended the WebSocket.
+fn close(link: &Link, closing: &Closing, code: &[u8]) {
+    let mut closed = closing.lock().unwrap();
+    if !*closed {
+        *closed = true;
         let _ = write_frame(link, CLOSE, code);
     }
 }
 
+/// Whether a Close frame's status code may be echoed: the codes RFC 6455 defines, the ones
+/// registered since, and the ranges for registered and private use. 1004-1006 and 1015 are
+/// reserved and must never appear in a frame.
+fn valid_close_code(code: u16) -> bool {
+    matches!(code, 1000..=1003 | 1007..=1014 | 3000..=4999)
+}
+
 /// The browser's frames to the server: binary payloads as they arrive, pings answered, close and
 /// text (Minecraft's protocol is binary) ended with a close frame.
-fn pump_client(link: &Link, server: &mut TcpStream, closing: &AtomicBool) -> io::Result<()> {
+fn pump_client(link: &Link, server: &mut TcpStream, closing: &Closing) -> io::Result<()> {
     let mut message = 0usize;
     let mut fragmented = false;
     loop {
@@ -358,6 +394,10 @@ fn pump_client(link: &Link, server: &mut TcpStream, closing: &AtomicBool) -> io:
                     return Ok(());
                 }
                 message = message.saturating_add(frame.payload.len());
+                if message > MAX_MESSAGE {
+                    close(link, closing, &1009u16.to_be_bytes());
+                    return Ok(());
+                }
                 fragmented = !frame.fin;
                 server.write_all(&frame.payload)?;
             }
@@ -366,20 +406,26 @@ fn pump_client(link: &Link, server: &mut TcpStream, closing: &AtomicBool) -> io:
                 return Ok(());
             }
             CLOSE => {
-                let code = &frame.payload[..frame.payload.len().min(2)];
-                close(link, closing, code);
+                match frame.payload.as_slice() {
+                    [] => close(link, closing, &[]),
+                    [_] => close(link, closing, &1002u16.to_be_bytes()),
+                    [first, second, ..] => {
+                        let code = u16::from_be_bytes([*first, *second]);
+                        if valid_close_code(code) {
+                            close(link, closing, &code.to_be_bytes());
+                        } else {
+                            close(link, closing, &1002u16.to_be_bytes());
+                        }
+                    }
+                }
                 return Ok(());
             }
-            PING => write_frame(link, PONG, &frame.payload)?,
+            PING => write_unless_closing(link, closing, PONG, &frame.payload)?,
             PONG => {}
             _ => {
                 close(link, closing, &1002u16.to_be_bytes());
                 return Ok(());
             }
-        }
-        if message > MAX_MESSAGE {
-            close(link, closing, &1009u16.to_be_bytes());
-            return Ok(());
         }
     }
 }
@@ -696,6 +742,26 @@ mod tests {
     }
 
     #[test]
+    fn a_one_byte_close_is_refused() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = server.local_addr().unwrap();
+        let minecraft = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut rest = Vec::new();
+            stream.read_to_end(&mut rest).unwrap();
+            rest
+        });
+        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), target)]));
+        let (mut client, _) = connect(addr, "/survival");
+        client.write_all(&client_frame(true, CLOSE, &[3])).unwrap();
+        let (opcode, payload) = server_frame(&mut client);
+        assert_eq!(opcode, CLOSE);
+        assert_eq!(payload, 1002u16.to_be_bytes());
+        assert!(minecraft.join().unwrap().is_empty());
+        gateway.join().unwrap();
+    }
+
+    #[test]
     fn the_allowlist_resolves_configured_names() {
         let config: Config =
             toml::from_str("[[servers]]\nname = \"survival\"\naddress = \"127.0.0.1:25565\"\n")
@@ -716,6 +782,8 @@ mod tests {
             "[[servers]]\nname = \"a\"\naddress = \"127.0.0.1:1\"\n[[servers]]\nname = \"a\"\naddress = \"127.0.0.1:2\"\n",
             "[[servers]]\nname = \"a/b\"\naddress = \"127.0.0.1:1\"\n",
             "[[servers]]\nname = \"a b\"\naddress = \"127.0.0.1:1\"\n",
+            "[[servers]]\nname = \"café\"\naddress = \"127.0.0.1:1\"\n",
+            "[[servers]]\nname = \"..\"\naddress = \"127.0.0.1:1\"\n",
         ] {
             let config: Config = toml::from_str(text).unwrap();
             assert!(config.routes().is_err(), "{text:?}");
