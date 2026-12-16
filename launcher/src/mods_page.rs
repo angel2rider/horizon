@@ -154,7 +154,9 @@ impl InstallRequest {
 
     pub(super) fn display_name(&self) -> &str {
         match self {
-            Self::Browse(p) | Self::Companion(p) | Self::Palette(p) if !p.title.trim().is_empty() => {
+            Self::Browse(p) | Self::Companion(p) | Self::Palette(p)
+                if !p.title.trim().is_empty() =>
+            {
                 p.title.trim()
             }
             Self::Browse(p) | Self::Companion(p) | Self::Palette(p) => &p.id,
@@ -1396,9 +1398,9 @@ impl Launcher {
         }
         let id = id.to_owned();
         let known = match request {
-            InstallRequest::Browse(p) | InstallRequest::Companion(p) | InstallRequest::Palette(p) => {
-                Some(*p)
-            }
+            InstallRequest::Browse(p)
+            | InstallRequest::Companion(p)
+            | InstallRequest::Palette(p) => Some(*p),
             InstallRequest::Installed(..) => None,
         };
         self.mods.message = None;
