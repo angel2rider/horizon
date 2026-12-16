@@ -854,10 +854,10 @@ fn smooth(value: f32, target: f32, half_life: f32, dt: f32) -> f32 {
 }
 
 impl FrameUniforms {
-    /// `atlasSize` for a draw: the atlas bound to its `texture`, `shared` when that is the
-    /// shared HUD atlas (entities, the hand, the sky's sprites), else the block atlas.
-    pub(super) fn atlas_size(&self, shared: Option<[u32; 2]>) -> Value {
-        Value::i(&shared.unwrap_or(self.atlas).map(|side| side as i32))
+    /// `atlasSize` for a draw: the size of the texture bound to its `texture` (`bound` when a
+    /// pass overrides the block atlas), else the block atlas's size.
+    pub(super) fn atlas_size(&self, bound: Option<[u32; 2]>) -> Value {
+        Value::i(&bound.unwrap_or(self.atlas).map(|side| side as i32))
     }
 
     /// Forgets the frames before (the previous camera, smoothed values, the clock and the
