@@ -137,6 +137,9 @@ pub(super) enum Checking {
 
 pub(super) enum InstallRequest {
     Browse(Box<Project>),
+    /// A companion package reached from its primary's page: installed as its
+    /// own kind, whatever tab is open.
+    Companion(Box<Project>),
     Palette(Box<Project>),
     Installed(SourceId, String),
 }
@@ -144,15 +147,17 @@ pub(super) enum InstallRequest {
 impl InstallRequest {
     pub(super) fn item(&self) -> (SourceId, &str) {
         match self {
-            Self::Browse(p) | Self::Palette(p) => (p.source, &p.id),
+            Self::Browse(p) | Self::Companion(p) | Self::Palette(p) => (p.source, &p.id),
             Self::Installed(source, id) => (*source, id),
         }
     }
 
     pub(super) fn display_name(&self) -> &str {
         match self {
-            Self::Browse(p) | Self::Palette(p) if !p.title.trim().is_empty() => p.title.trim(),
-            Self::Browse(p) | Self::Palette(p) => &p.id,
+            Self::Browse(p) | Self::Companion(p) | Self::Palette(p) if !p.title.trim().is_empty() => {
+                p.title.trim()
+            }
+            Self::Browse(p) | Self::Companion(p) | Self::Palette(p) => &p.id,
             Self::Installed(_, id) => id,
         }
     }
@@ -392,6 +397,9 @@ impl Mods {
             {
                 Some(p.kind)
             }
+            // A companion installs as its own kind (a shader companion of a
+            // mod, say), from its primary's page: the open tab is not its.
+            InstallRequest::Companion(p) if p.source == SourceId::Horizon => Some(p.kind),
             InstallRequest::Installed(source, id) => self
                 .installed
                 .iter()
@@ -1388,7 +1396,9 @@ impl Launcher {
         }
         let id = id.to_owned();
         let known = match request {
-            InstallRequest::Browse(p) | InstallRequest::Palette(p) => Some(*p),
+            InstallRequest::Browse(p) | InstallRequest::Companion(p) | InstallRequest::Palette(p) => {
+                Some(*p)
+            }
             InstallRequest::Installed(..) => None,
         };
         self.mods.message = None;

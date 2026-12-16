@@ -401,6 +401,29 @@ fn companions_group_under_their_primary_card() {
     assert!(body.contains("Soft Glow (shader) 1.0.0 for 26.3"), "{body}");
     let body = details_body(&index, index.project("glow").unwrap());
     assert!(body.starts_with("Part of Coordinates HUD."), "{body}");
+    // A group stays listed while any member supports the game: with the
+    // primary's only version gone, the companion's keeps the card.
+    let mut unavailable = sample();
+    unavailable
+        .projects
+        .iter_mut()
+        .find(|p| p.id == "coords_hud")
+        .unwrap()
+        .versions
+        .clear();
+    unavailable
+        .projects
+        .iter_mut()
+        .find(|p| p.id == "glow")
+        .unwrap()
+        .companion_of = Some("coords_hud".into());
+    assert_eq!(
+        search(&unavailable, &Query::new("", Kind::Mod))
+            .iter()
+            .map(|p| p.id.as_str())
+            .collect::<Vec<_>>(),
+        ["coords_hud"]
+    );
 }
 
 #[test]

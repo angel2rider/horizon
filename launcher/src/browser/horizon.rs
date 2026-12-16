@@ -717,7 +717,15 @@ fn search(index: &Index, query: &Query) -> Vec<Project> {
                 .all(|c| p.categories.contains(c))
                 && query.filters.tags.iter().all(|t| p.tags.contains(t))
         })
-        .filter(|p| query.everything || p.versions.iter().any(|v| v.game == GAME))
+        // A group stays listed while any member supports the game: a primary
+        // with no version for it may still have a companion that does.
+        .filter(|p| {
+            query.everything
+                || index
+                    .group_of(p)
+                    .iter()
+                    .any(|m| m.versions.iter().any(|v| v.game == GAME))
+        })
         .collect();
     let day = |p: &index::Project, newest: bool| {
         let days = index
@@ -818,7 +826,10 @@ fn details_body(index: &Index, p: &index::Project) -> String {
     let newest = p.versions.first();
     let mut body = String::new();
     if let Some(primary) = p.companion_of.as_deref().and_then(|id| index.project(id)) {
-        body.push_str(&format!("Part of {}.\n\n", primary.name));
+        body.push_str(&format!(
+            "{}.\n\n",
+            trf("Part of {title}", &[("title", &primary.name)])
+        ));
     }
     body.push_str(&p.description);
     if let Some(v) = newest.filter(|v| !v.capabilities.is_empty()) {
@@ -852,14 +863,24 @@ fn details_body(index: &Index, p: &index::Project) -> String {
     if p.companion_of.is_none() {
         let companions = index.companions_of(p.id.as_str());
         if !companions.is_empty() {
-            body.push_str(
-                "\n\n## Components\n\nCompanion packages of this project, each installed on its own:\n\n",
-            );
+            body.push_str(&format!(
+                "\n\n## {}\n\n{}\n\n",
+                tr("Components"),
+                tr("Companion packages of this project, each installed on its own:")
+            ));
             for c in companions {
                 let version = c
                     .versions
                     .first()
-                    .map(|v| format!(" {} for {}", v.version, v.game))
+                    .map(|v| {
+                        format!(
+                            " {}",
+                            trf(
+                                "{version} for {game}",
+                                &[("version", &v.version), ("game", &v.game)]
+                            )
+                        )
+                    })
                     .unwrap_or_default();
                 body.push_str(&format!("- {} ({}){version}\n", c.name, c.kind.name()));
             }

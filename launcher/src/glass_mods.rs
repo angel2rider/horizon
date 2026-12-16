@@ -692,7 +692,7 @@ impl Launcher {
                     .when(busy.is_some(), |d| d.opacity(0.5))
                     .when(busy.is_none(), |d| {
                         d.on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.mods_install(InstallRequest::Browse(Box::new(known.clone())));
+                            this.mods_install(InstallRequest::Companion(Box::new(known.clone())));
                             cx.notify();
                         }))
                     })

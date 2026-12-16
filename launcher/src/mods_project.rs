@@ -1094,7 +1094,7 @@ impl Launcher {
                             let known = c.clone();
                             install = install.on_click(cx.listener(
                                 move |this, _: &ClickEvent, _, cx| {
-                                    this.mods_install(crate::mods_page::InstallRequest::Browse(
+                                    this.mods_install(crate::mods_page::InstallRequest::Companion(
                                         Box::new(known.clone()),
                                     ));
                                     cx.notify();
