@@ -18,10 +18,10 @@
 //! public selectors on them. The fixture platform is pinned to `PLATFORMS[0]`
 //! (linux/x86_64) so results do not depend on the host.
 
-use horizon_launcher::backend::{self, InstallCause, PLATFORMS, Release};
+use horizon_launcher::backend::{self, InstallCause, Release, PLATFORMS};
 use horizon_launcher::{github_mods, nightly};
 use horizon_release_sign::dist::{self, Releases};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::hint::black_box;
 use std::time::Instant;
 
