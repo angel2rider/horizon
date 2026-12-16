@@ -1285,8 +1285,8 @@ pub fn carry(
     // The convention item tags the mod's own item tags include (`#c:dusts/redstone` in its
     // `c:dusts`): they need the loader's as much as a recipe naming them does.
     let mut item_tag_conventions = BTreeSet::new();
-    // Recipes of the mod's own types, by carried file, for machine declarations.
-    let mut machine_files: Vec<(String, Value)> = Vec::new();
+    // Recipes of the mod's own types, by (zip entry, recipe file, json), for machine declarations.
+    let mut machine_files: Vec<(String, String, Value)> = Vec::new();
     let set_tags = crate::worldgen::structure_set_tags(&mut zip);
     let piece_counts = crate::worldgen::piece_counts(&mut zip);
     let mut java_carvers = crate::worldgen::java_carvers(&mut zip);
@@ -1408,7 +1408,7 @@ pub fn carry(
                         .and_then(|t| t.split_once(':'))
                         .is_some_and(|(ns, _)| ns == id.as_str())
                     {
-                        machine_files.push((name.clone(), recipe.clone()));
+                        machine_files.push((name.clone(), file.to_owned(), recipe.clone()));
                     }
                 }
             } else if let Some(kind) = rel
@@ -1927,10 +1927,11 @@ pub fn carry(
     // moved to `outside/` above leaves its machine out too.
     let carried: Vec<(&str, &Value)> = machine_files
         .iter()
-        .filter(|(file, _)| !report.recipes_unregistered.contains(file))
-        .map(|(file, recipe)| (file.as_str(), recipe))
+        .filter(|(entry, _, _)| !report.recipes_unregistered.contains(entry))
+        .map(|(_, file, recipe)| (file.as_str(), recipe))
         .collect();
-    for (kind, machine) in crate::machine::machines(carried, id) {
+    let mut converted_files: BTreeMap<&str, usize> = BTreeMap::new();
+    for (kind, (machine, sources)) in crate::machine::machines_with_files(carried, id) {
         let Some((ns, path)) = kind.split_once(':') else {
             continue;
         };
@@ -1949,6 +1950,21 @@ pub fn carry(
         )?;
         report.machines += 1;
         report.machine_recipes += machine.recipes.len();
+        for file in sources {
+            *converted_files.entry(file).or_default() += 1;
+        }
+    }
+    // Recipes written as machine declarations are ported, not skipped custom types.
+    if !converted_files.is_empty() {
+        report
+            .recipes_kept
+            .retain(|f| match converted_files.get_mut(f.as_str()) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => true,
+            });
     }
     let q = |s: &str| toml::Value::String(s.to_owned()).to_string();
     if folder != *id {
@@ -2110,7 +2126,7 @@ fn unregistered_recipes(
                 report.copied = report.copied.saturating_sub(1);
                 report
                     .recipes_unregistered
-                    .push(rel.to_string_lossy().into_owned());
+                    .push(rel.to_string_lossy().replace('\\', "/"));
             }
         }
     }
@@ -3689,6 +3705,14 @@ mod tests {
             report.recipes_unregistered,
             ["data/example/recipe/crushing/ghost.json"]
         );
+        // Converted machine recipes are no longer reported as kept unknown types.
+        assert!(
+            !report
+                .recipes_kept
+                .iter()
+                .any(|f| f == "crushing/iron.json" || f == "crushing/gold.json")
+        );
+        assert!(report.recipes_kept.iter().any(|f| f == "other.json"));
         let machine: Value = serde_json::from_slice(
             &fs::read(out.join("carry/data/example/horizon/machine/crushing.json")).unwrap(),
         )

@@ -47,24 +47,31 @@ pub fn recipe(kind: &str, v: &Value) -> Option<MachineRecipe> {
     if inputs.is_empty() || outputs.is_empty() {
         return None;
     }
-    let time = number(&TIMES, v).filter(|t| *t > 0)?;
+    let time = whole_number(&TIMES, v)??;
+    if time == 0 {
+        return None;
+    }
+    let energy = match whole_number(&ENERGIES, v) {
+        None => 0,
+        Some(Some(e)) => e,
+        Some(None) => return None,
+    };
     Some(MachineRecipe {
         inputs,
         outputs,
         time,
-        energy: number(&ENERGIES, v).unwrap_or(0),
+        energy,
     })
 }
 
 /// Every machine of a carried mod's recipe files, by recipe type id, in the
-/// order of `files`. Only `id`'s own recipe types become machines: a recipe for
-/// another mod's machine is that mod's carry's.
-pub fn machines<'a>(
+/// order of `files`, along with the file keys that converted into each machine.
+pub(crate) fn machines_with_files<'a>(
     files: impl IntoIterator<Item = (&'a str, &'a Value)>,
     id: &str,
-) -> BTreeMap<String, Machine> {
-    let mut out: BTreeMap<String, Machine> = BTreeMap::new();
-    for (_, v) in files {
+) -> BTreeMap<String, (Machine, Vec<&'a str>)> {
+    let mut out: BTreeMap<String, (Machine, Vec<&'a str>)> = BTreeMap::new();
+    for (file, v) in files {
         let Some(kind) = v["type"].as_str() else {
             continue;
         };
@@ -74,15 +81,32 @@ pub fn machines<'a>(
         let Some(recipe) = recipe(kind, v) else {
             continue;
         };
-        out.entry(kind.to_owned())
-            .or_insert_with(|| Machine {
-                id: kind.to_owned(),
-                recipes: Vec::new(),
-            })
-            .recipes
-            .push(recipe);
+        let (machine, sources) = out.entry(kind.to_owned()).or_insert_with(|| {
+            (
+                Machine {
+                    id: kind.to_owned(),
+                    recipes: Vec::new(),
+                },
+                Vec::new(),
+            )
+        });
+        machine.recipes.push(recipe);
+        sources.push(file);
     }
     out
+}
+
+/// Every machine of a carried mod's recipe files, by recipe type id, in the
+/// order of `files`. Only `id`'s own recipe types become machines: a recipe for
+/// another mod's machine is that mod's carry's.
+pub fn machines<'a>(
+    files: impl IntoIterator<Item = (&'a str, &'a Value)>,
+    id: &str,
+) -> BTreeMap<String, Machine> {
+    machines_with_files(files, id)
+        .into_iter()
+        .map(|(k, (m, _))| (k, m))
+        .collect()
 }
 
 /// The keys that name one ingredient, which may itself list alternatives.
@@ -173,12 +197,13 @@ fn output(v: &Value) -> Option<MachineOutput> {
     }
 }
 
-/// The first of `keys` in `v` as a whole number, clamped to `u32`.
-fn number(keys: &[&str], v: &Value) -> Option<u32> {
-    keys.iter().find_map(|k| {
-        let n = v.get(*k)?.as_f64()?;
-        Some(n.max(0.0).round().min(f64::from(u32::MAX)) as u32)
-    })
+/// The first of `keys` present in `v`, as an exact `u32` integer:
+/// `None` when none of `keys` is present, `Some(None)` when the present value
+/// is negative, fractional, non-numeric, or larger than `u32::MAX`.
+fn whole_number(keys: &[&str], v: &Value) -> Option<Option<u32>> {
+    keys.iter()
+        .find_map(|k| v.get(*k))
+        .map(|val| val.as_u64().and_then(|n| u32::try_from(n).ok()))
 }
 
 #[cfg(test)]
@@ -316,6 +341,29 @@ mod tests {
         });
         let out = recipe("gem:press", &v).unwrap().outputs;
         assert_eq!((out[0].count, out[0].chance), (99, Some(1.0)));
+    }
+
+    #[test]
+    fn an_out_of_range_or_fractional_time_or_energy_leaves_the_recipe_alone() {
+        for bad in [
+            json!({"type": "gem:press", "input": "minecraft:gravel", "result": "minecraft:sand", "time": 0}),
+            json!({"type": "gem:press", "input": "minecraft:gravel", "result": "minecraft:sand", "time": -10}),
+            json!({"type": "gem:press", "input": "minecraft:gravel", "result": "minecraft:sand", "time": 20.6}),
+            json!({"type": "gem:press", "input": "minecraft:gravel", "result": "minecraft:sand", "time": 5_000_000_000u64}),
+            json!({"type": "gem:press", "input": "minecraft:gravel", "result": "minecraft:sand", "time": 20, "energy": -100}),
+            json!({"type": "gem:press", "input": "minecraft:gravel", "result": "minecraft:sand", "time": 20, "energy": 12.5}),
+            json!({"type": "gem:press", "input": "minecraft:gravel", "result": "minecraft:sand", "time": 20, "energy": 5_000_000_000u64}),
+        ] {
+            assert_eq!(recipe("gem:press", &bad), None, "{bad}");
+        }
+        let ok = json!({
+            "type": "gem:press",
+            "input": "minecraft:gravel",
+            "result": "minecraft:sand",
+            "time": 20,
+            "energy": 0
+        });
+        assert_eq!(recipe("gem:press", &ok).unwrap().energy, 0);
     }
 
     #[test]
