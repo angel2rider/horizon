@@ -496,6 +496,26 @@ mod tests {
                 );
                 assert_eq!(game.dropped.is_empty(), takes, "item at {at:?}");
             }
+            // The search goal tests the item's box against the (8, 8, 8)
+            // grow, not its centre point: one just past the box whose box
+            // still overlaps it is targeted, one past the box entirely is not.
+            game.mobs.clear();
+            game.dropped.clear();
+            game.mobs.push(Mob::new(12, kind.clone(), Vec3::ZERO, 0.0));
+            game.creatures.ticked.insert(12);
+            let reach = game.mobs[0].bounds().inflate(Vec3::new(8.0, 8.0, 8.0));
+            for (past, targeted) in [(0.05, true), (0.3, false)] {
+                game.dropped.clear();
+                let at = [reach.max_position().x + past, 0.0, 0.0];
+                game.spawn_item(ItemStack::new(&item, 1), at, [0.0; 3], 0);
+                let drop = &game.dropped[0];
+                assert!(!reach.contains(drop.position), "at {at:?}");
+                assert_eq!(reach.intersects(drop.bounds()), targeted, "at {at:?}");
+                let point = targeted.then(|| [drop.position.x, drop.position.y, drop.position.z]);
+                game.sulfur_cube_pickups();
+                assert_eq!(game.mobs[0].extra.point, point, "at {at:?}");
+                assert_eq!(game.dropped.len(), 1, "at {at:?}");
+            }
         });
     }
 
