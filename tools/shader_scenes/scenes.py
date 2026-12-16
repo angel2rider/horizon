@@ -15,6 +15,7 @@ the camera is read back and a mismatch with the scene is reported.
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -94,8 +95,12 @@ def validate_spec(data, source="<spec>"):
         if not isinstance(scene, dict):
             raise SpecError(f"{where} must be an object")
         name = scene.get("name")
-        if not isinstance(name, str) or not name:
-            raise SpecError(f"{where}: name must be a non-empty string")
+        if (not isinstance(name, str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name)
+                or ".." in name):
+            raise SpecError(
+                f"{where}: name must be a safe filename (letters, digits, '.', '_', '-'; "
+                "no '..' or path separators)")
         if name in names:
             raise SpecError(f"{where}: duplicate scene name {name!r}")
         names.add(name)
@@ -160,15 +165,83 @@ def camera_matches(scene, state):
     """Whether the game's camera is where `scene` put it, with no screen open."""
     player = state.get("player") or {}
     pos = player.get("position") or [0, 0, 0]
-    yaw = player.get("yaw") or 0.0
-    pitch = player.get("pitch") or 0.0
+    yaw = player.get("yaw")
+    if yaw is None:
+        yaw = state.get("yaw")
+    yaw = 0.0 if yaw is None else yaw
+    pitch = player.get("pitch")
+    if pitch is None:
+        pitch = state.get("pitch")
+    pitch = 0.0 if pitch is None else pitch
+    dimension = state.get("dimension")
     detail = {"ok": False, "pos": pos, "yaw": yaw, "pitch": pitch,
-              "screen": state.get("screen"), "dimension": state.get("dimension")}
+              "screen": state.get("screen"), "dimension": dimension}
+    want_dim = scene.get("dimension")
+    dim_ok = want_dim is None or dimension == want_dim
     detail["ok"] = (all(abs(pos[k] - scene["pos"][k]) < 0.01 for k in range(3))
                     and abs((yaw - scene["yaw"] + 180) % 360 - 180) < 0.5
                     and abs(pitch - scene["pitch"]) < 0.5
+                    and dim_ok
                     and state.get("screen") == "playing")
     return detail["ok"], detail
+
+
+def launch_details(reply):
+    """Extract (pid, socket, log) from a `horizon-ctl launch` (or `launch --wait`) reply."""
+    if not isinstance(reply, dict):
+        return None, None, None
+    nested = reply.get("launch")
+    info = nested if isinstance(nested, dict) else reply
+    pid = info.get("pid")
+    socket = info.get("socket")
+    log = reply.get("log") or info.get("log")
+    return (int(pid) if pid else None), socket, log
+
+
+_COMMAND_ERROR_PREFIXES = (
+    "unknown ",
+    "incorrect ",
+    "expected ",
+    "invalid ",
+    "could not ",
+    "unable to ",
+    "failed ",
+    "no entity ",
+    "no player ",
+    "that position is not loaded",
+    "an unexpected error",
+    "cannot ",
+    "can't ",
+)
+
+
+def command_failure(reply):
+    """Return an error description if a `horizon-ctl command` reply failed, else None."""
+    if not isinstance(reply, dict):
+        return str(reply)
+    if reply.get("error"):
+        return str(reply["error"])
+    if not reply.get("ok"):
+        return str(reply)
+    chat = reply.get("chat")
+    if isinstance(chat, list):
+        for line in chat:
+            if not isinstance(line, str):
+                continue
+            stripped = line.strip()
+            lowered = stripped.lower()
+            if "<--[here]" in lowered or lowered.startswith(_COMMAND_ERROR_PREFIXES):
+                return stripped
+    return None
+
+
+def run_command(session, text, context):
+    """Run an in-game command and fail loudly on transport errors or chat error feedback."""
+    reply = session.command(text)
+    failure = command_failure(reply)
+    if failure is not None:
+        raise SystemExit(f"{context}: command {text!r} failed: {failure}")
+    return reply
 
 
 def weather_of(state):
@@ -316,10 +389,10 @@ class Session:
             launch = ["launch", "--world", "T", "--seed", str(seed), "--creative", "--wait",
                       "--game", str(self.pid_wrapper(self.game_path)), *game_args]
             reply = self.ctl(*launch, timeout=300)
-            if reply.get("pid"):
-                self.game_pid = int(reply["pid"])
-            if reply.get("error") or not (reply.get("pid") or reply.get("socket")):
-                log = reply.get("log")
+            pid, sock, log = launch_details(reply)
+            if pid:
+                self.game_pid = pid
+            if reply.get("error") or not (pid or sock):
                 tail = ""
                 if log and Path(log).exists():
                     tail = "\n" + "\n".join(Path(log).read_text(errors="replace").splitlines()[-15:])
@@ -504,23 +577,28 @@ def place_scene(session, scene, hidden, sample_ticks=False):
     Returns the tick counter just after the weather command (None when not sampled), so the
     weather wait starts there rather than before the setup and teleport.
     """
+    name = scene["name"]
     for command in scene["setup"]:
-        session.command(command)
-    session.command("gamemode spectator")
+        run_command(session, command, name)
+    run_command(session, "gamemode spectator", name)
     x, y, z = scene["pos"]
-    session.command(f"execute in {scene['dimension']} run tp @s {x} {y} {z} "
-                    f"{scene['yaw']} {scene['pitch']}")
+    run_command(session,
+                f"execute in {scene['dimension']} run tp @s {x} {y} {z} "
+                f"{scene['yaw']} {scene['pitch']}",
+                name)
     # The overworld's clock: `time set` has none in the Nether or the End (26.3).
-    session.command(f"execute in minecraft:overworld run time set {scene['time']}")
-    session.command(f"weather {scene['weather']}")
+    run_command(session, f"execute in minecraft:overworld run time set {scene['time']}", name)
+    run_command(session, f"weather {scene['weather']}", name)
     changed_at = session.ticks() if sample_ticks else None
     if not hidden:
         session.ctl("key", "f1", "tap")
     time.sleep(1)
     if not session.wait_loaded(120):
-        raise SystemExit(f"{scene['name']}: the world did not finish loading in 120 s")
+        raise SystemExit(f"{name}: the world did not finish loading in 120 s")
     # The view again, after loading: a teleport into new chunks can settle late.
-    session.ctl("look", str(scene["yaw"]), str(scene["pitch"]))
+    look_reply = session.ctl("look", str(scene["yaw"]), str(scene["pitch"]))
+    if isinstance(look_reply, dict) and look_reply.get("error"):
+        raise SystemExit(f"{name}: look failed: {look_reply['error']}")
     return changed_at
 
 
@@ -534,15 +612,15 @@ def pregen(spec_path, displays=None, resources=None, game=None, ctl=None):
                       resources=resources, game=game, ctl=ctl)
     try:
         apply_options(session, spec["options"])
-        session.command("gamemode spectator")
+        run_command(session, "gamemode spectator", "pregen")
         for scene in spec["scenes"]:
             x, y, z = scene["pos"]
-            session.command(f"execute in {scene['dimension']} run tp @s {x} {y} {z}")
+            run_command(session, f"execute in {scene['dimension']} run tp @s {x} {y} {z}", scene["name"])
             time.sleep(1)
             if not session.wait_loaded(240):
                 raise SystemExit(f"{scene['name']}: the world did not finish loading in 240 s")
             print("generated", scene["name"], flush=True)
-        session.command("execute in minecraft:overworld run tp @s 0 100 0")
+        run_command(session, "execute in minecraft:overworld run tp @s 0 100 0", "pregen")
         if not session.wait_loaded(240):
             raise SystemExit("the world did not finish loading in 240 s after returning to spawn")
         reply = session.ctl("save", timeout=120)
@@ -575,6 +653,13 @@ def pregen(spec_path, displays=None, resources=None, game=None, ctl=None):
 def run(spec_path, out, pack=None, visible=False, only=None, displays=None, resources=None,
         game=None, ctl=None):
     spec = load_spec(spec_path)
+    if only is not None:
+        known = {scene["name"] for scene in spec["scenes"]}
+        unknown = sorted(set(only) - known)
+        if unknown or not only:
+            available = ", ".join(scene["name"] for scene in spec["scenes"])
+            raise SystemExit(f"unknown --only scene(s): {', '.join(unknown) or '(empty)'} "
+                             f"(available: {available})")
     out = Path(out).resolve()  # horizon-ctl runs in the game home: a relative path would land there
     out.mkdir(parents=True, exist_ok=True)
     world = world_for(spec_path)
@@ -587,11 +672,11 @@ def run(spec_path, out, pack=None, visible=False, only=None, displays=None, reso
     try:
         apply_options(session, spec["options"])
         for rule, value in spec["gamerules"].items():
-            session.command(f"gamerule {rule} {option_text(value)}")
+            run_command(session, f"gamerule {rule} {option_text(value)}", "gamerules")
         session.ctl("close")
         hidden = False
         weather_now = weather_of(session.ctl("state"))
-        left = set(only) if only else None
+        left = set(only) if only is not None else None
         for scene in spec["scenes"]:
             started = time.time()
             changed = scene["weather"] != weather_now
@@ -612,8 +697,8 @@ def run(spec_path, out, pack=None, visible=False, only=None, displays=None, reso
                 cameras[scene["name"]] = camera
                 if not ok:
                     print(f"WARNING {scene['name']}: camera {camera['pos']} "
-                          f"{camera['yaw']}/{camera['pitch']} screen {camera['screen']} "
-                          "differs from the scene", file=sys.stderr)
+                          f"{camera['yaw']}/{camera['pitch']} dim {camera['dimension']} "
+                          f"screen {camera['screen']} differs from the scene", file=sys.stderr)
             timing.append((scene["name"], round(time.time() - started, 1)))
             if left is not None:
                 left.discard(scene["name"])
@@ -710,7 +795,8 @@ def main():
         pregen(args.spec, displays, resources, args.game, args.ctl)
     elif args.cmd == "run":
         pack = args.pack or os.environ.get("HORIZON_SCENE_SHADER_PACK")
-        only = set(args.only.split(",")) if args.only else None
+        only = ({name.strip() for name in args.only.split(",") if name.strip()}
+                if args.only is not None else None)
         timing = run(args.spec, args.out, pack, args.visible, only, displays,
                      resources, args.game, args.ctl)
         print(json.dumps(timing))

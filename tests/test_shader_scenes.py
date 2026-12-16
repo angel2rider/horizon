@@ -52,6 +52,12 @@ class SpecTests(unittest.TestCase):
         with self.assertRaisesRegex(scenes.SpecError, "duplicate scene name"):
             scenes.validate_spec(data)
 
+    def test_rejects_unsafe_scene_names(self):
+        for bad in ("../sentinel", "a/b", "a\\b", ".", "..", "a..b"):
+            with self.subTest(bad=bad):
+                with self.assertRaisesRegex(scenes.SpecError, "safe filename"):
+                    scenes.validate_spec(minimal(name=bad))
+
     def test_rejects_unknown_weather(self):
         with self.assertRaisesRegex(scenes.SpecError, "weather"):
             scenes.validate_spec(minimal(weather="snow"))
@@ -119,12 +125,12 @@ class ResourcesTests(unittest.TestCase):
 
 
 class CameraTests(unittest.TestCase):
-    scene = {"pos": [1.0, 2.0, 3.0], "yaw": 90.0, "pitch": 10.0}
+    scene = {"dimension": "minecraft:overworld", "pos": [1.0, 2.0, 3.0], "yaw": 90.0, "pitch": 10.0}
 
     def state(self, **player):
         base = {"position": [1.0, 2.0, 3.0], "yaw": 90.0, "pitch": 10.0}
         base.update(player)
-        return {"player": base, "screen": "playing"}
+        return {"player": base, "screen": "playing", "dimension": "minecraft:overworld"}
 
     def test_exact_camera_matches(self):
         ok, detail = scenes.camera_matches(self.scene, self.state())
@@ -134,16 +140,58 @@ class CameraTests(unittest.TestCase):
     def test_yaw_wraps_around(self):
         self.assertTrue(scenes.camera_matches(self.scene, self.state(yaw=-270.0))[0])
 
-    def test_position_angle_and_screen_must_match(self):
+    def test_position_angle_dimension_and_screen_must_match(self):
         self.assertFalse(scenes.camera_matches(self.scene, self.state(position=[1.5, 2.0, 3.0]))[0])
         self.assertFalse(scenes.camera_matches(self.scene, self.state(pitch=11.0))[0])
         self.assertFalse(scenes.camera_matches(self.scene, {**self.state(), "screen": "pause"})[0])
+        self.assertFalse(
+            scenes.camera_matches(self.scene, {**self.state(), "dimension": "minecraft:the_nether"})[0])
 
     def test_weather_words(self):
         self.assertEqual(scenes.weather_of({"weather": {"raining": True, "thundering": False}}), "rain")
         self.assertEqual(scenes.weather_of({"weather": {"raining": True, "thundering": True}}), "thunder")
         self.assertEqual(scenes.weather_of({"weather": {"raining": False, "thundering": False}}), "clear")
         self.assertIsNone(scenes.weather_of({}))
+
+
+class RunnerTests(unittest.TestCase):
+    def test_launch_details_reads_nested_wait_reply(self):
+        reply = {
+            "screen": "playing",
+            "launch": {"ok": True, "pid": 4321, "socket": "/tmp/ctl.sock", "log": "/tmp/ctl.log"},
+        }
+        self.assertEqual(scenes.launch_details(reply), (4321, "/tmp/ctl.sock", "/tmp/ctl.log"))
+        flat = {"ok": True, "pid": 99, "socket": "/tmp/a.sock", "log": "/tmp/a.log"}
+        self.assertEqual(scenes.launch_details(flat), (99, "/tmp/a.sock", "/tmp/a.log"))
+        self.assertEqual(scenes.launch_details({"error": "boom", "log": "/tmp/e.log"}),
+                         (None, None, "/tmp/e.log"))
+
+    def test_command_failure_catches_transport_and_chat_errors(self):
+        self.assertIsNone(scenes.command_failure({"ok": True, "chat": ["Changed the block at 10, 67, -16"]}))
+        self.assertIsNotNone(scenes.command_failure({"error": "timeout"}))
+        self.assertIsNotNone(scenes.command_failure({"ok": False}))
+        self.assertIsNotNone(scenes.command_failure({
+            "ok": True, "chat": ["Unknown block 'minecraft:not_a_block'"]
+        }))
+        self.assertIsNotNone(scenes.command_failure({
+            "ok": True, "chat": ["...tblock 0 0 0 bad<--[HERE]"]
+        }))
+
+    def test_place_scene_fails_on_bad_setup_command(self):
+        class FakeSession:
+            def command(self, text):
+                return {"ok": True, "chat": ["Could not set the block"]}
+
+        scene = scenes.validate_spec(minimal(setup=["setblock 0 0 0 minecraft:torch"]))["scenes"][0]
+        with self.assertRaisesRegex(SystemExit, "Could not set the block"):
+            scenes.place_scene(FakeSession(), scene, hidden=True)
+
+    def test_run_rejects_unknown_only_before_launching(self):
+        with tempfile.TemporaryDirectory() as temp:
+            spec_path = Path(temp) / "spec.json"
+            spec_path.write_text(json.dumps(minimal(name="ow_ground_noon")))
+            with self.assertRaisesRegex(SystemExit, "unknown --only.*ow_ground_noo"):
+                scenes.run(spec_path, Path(temp) / "out", only={"ow_ground_noo"})
 
 
 class PngTests(unittest.TestCase):

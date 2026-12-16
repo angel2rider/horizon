@@ -20,13 +20,13 @@ tests in `tests/test_shader_scenes.py` and run without a GPU.
 python3 tools/shader_scenes/scenes.py pregen tools/shader_scenes/scenes.json
 
 # photograph a pack (a zip or a folder); OUT holds <scene>.png
-python3 tools/shader_scenes/scenes.py run tools/shader_scenes/scenes.json out/bsl path/to/BSL.zip
+python3 tools/shader_scenes/scenes.py run tools/shader_scenes/scenes.json tools/shader_scenes/out/bsl path/to/BSL.zip
 
 # what a run needs, without starting anything
 python3 tools/shader_scenes/scenes.py check tools/shader_scenes/example.json
 
 # compare with reference pictures dropped into reference/
-python3 tools/shader_scenes/compare.py out/bsl --out out/bsl-report --sheets
+python3 tools/shader_scenes/compare.py tools/shader_scenes/out/bsl --out tools/shader_scenes/out/bsl-report --sheets
 ```
 
 `run` uses `target/fast/{horizon-client,horizon-ctl}` (or `--game`, `--ctl`,
