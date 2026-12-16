@@ -86,7 +86,16 @@ impl Launcher {
         #[cfg(target_os = "macos")]
         if settings.cli_path() && backend::app_bundle(backend::exe_path()).is_some() {
             std::thread::spawn(|| {
+                if !Settings::load().cli_path() {
+                    // Turned off since this start read it: install nothing.
+                    return;
+                }
                 if let Ok(installed) = horizon_launcher::cli_path::install(backend::exe_path()) {
+                    if !Settings::load().cli_path() {
+                        // Turned off while this worker ran: the player's last choice wins.
+                        let _ = horizon_launcher::cli_path::remove();
+                        return;
+                    }
                     if installed.startup.is_some() {
                         crate::glass_toast::say(tr(
                             "horizon-launcher is now in Terminal: turn it off in Settings › About.",

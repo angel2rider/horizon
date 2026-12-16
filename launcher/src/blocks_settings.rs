@@ -41,11 +41,21 @@ impl Launcher {
                 let on = !this.settings.cli_path();
                 this.settings.cli_path = Some(on);
                 this.save_settings();
-                let _ = if on {
+                let done = if on {
                     horizon_launcher::cli_path::install(backend::exe_path()).map(|_| ())
                 } else {
                     horizon_launcher::cli_path::remove().map(|_| ())
                 };
+                if let Err(error) = done {
+                    // The switch shows what happened, not what was asked: the old
+                    // preference comes back and the error says why, so a click retries.
+                    this.settings.cli_path = Some(!on);
+                    this.save_settings();
+                    crate::glass_toast::say(trf(
+                        "Could not change the command line tool: {error}",
+                        &[("error", &error)],
+                    ));
+                }
                 cx.notify();
             },
         ));
@@ -304,9 +314,9 @@ impl Launcher {
                             n + 11,
                             tr("Command line"),
                             Some(plain(if self.settings.cli_path() {
-                                "horizon-launcher is available in Terminal."
+                                "Horizon sets up the command line tool automatically."
                             } else {
-                                "horizon-launcher is not on your PATH."
+                                "Horizon does not set up the command line tool."
                             })),
                             Some(cli_path.into_any_element()),
                             &t,

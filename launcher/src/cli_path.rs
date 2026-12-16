@@ -43,25 +43,40 @@ fn shell_name(shell: &str) -> &str {
 pub fn startup_file(shell: &str, home: &Path) -> PathBuf {
     match shell_name(shell) {
         "zsh" => home.join(".zshrc"),
-        "bash" => home.join(".bash_profile"),
+        // Bash reads the first of these that exists: a new .bash_profile would hide the
+        // initialization the player already has in .bash_login or .profile.
+        "bash" => [".bash_profile", ".bash_login", ".profile"]
+            .iter()
+            .map(|name| home.join(name))
+            .find(|file| file.exists())
+            .unwrap_or_else(|| home.join(".bash_profile")),
         "fish" => home.join(".config/fish/conf.d/horizon.fish"),
         _ => home.join(".profile"),
     }
 }
 
-/// Every startup file `remove` cleans, whichever shell wrote the line.
+/// Every startup file `remove` cleans, whichever shell wrote the line: all of Bash's
+/// candidates, since Bash reads whichever of them exists first.
 pub fn startup_files(home: &Path) -> Vec<PathBuf> {
-    ["/bin/zsh", "/bin/bash", "fish", "sh"]
-        .iter()
-        .map(|shell| startup_file(shell, home))
-        .collect()
+    let mut files = vec![
+        home.join(".zshrc"),
+        home.join(".bash_profile"),
+        home.join(".bash_login"),
+        home.join(".profile"),
+        startup_file("fish", home),
+    ];
+    files.sort();
+    files.dedup();
+    files
 }
 
 /// `text` for a shell: one line prepending `dir` to the PATH, marked as Horizon's.
 pub fn path_line(dir: &Path, shell: &str) -> String {
     let dir = shell_quote(dir);
     if shell_name(shell) == "fish" {
-        format!("fish_add_path --prepend {dir} {MARK}")
+        // --path keeps the change in this shell's PATH, not in fish's universal
+        // fish_user_paths, which deleting the startup file would not take back.
+        format!("fish_add_path --path --prepend {dir} {MARK}")
     } else {
         format!("export PATH={dir}:\"$PATH\" {MARK}")
     }
@@ -102,12 +117,18 @@ pub fn remove_line(text: &str) -> String {
     out
 }
 
-/// Whether `text` already puts `dir` (or the usual `$HOME/.local/bin`) on the PATH.
+/// Whether `text` already puts `dir` (or the usual `$HOME/.local/bin`) on the PATH. A
+/// comment only mentions it: it changes nothing when the shell starts.
 fn mentions_dir(text: &str, dir: &Path) -> bool {
     let dir = dir.to_string_lossy();
-    text.contains(dir.as_ref())
-        || text.contains("$HOME/.local/bin")
-        || text.contains("~/.local/bin")
+    text.lines()
+        .map(str::trim_start)
+        .filter(|line| !line.starts_with('#'))
+        .any(|line| {
+            line.contains(dir.as_ref())
+                || line.contains("$HOME/.local/bin")
+                || line.contains("~/.local/bin")
+        })
 }
 
 /// Whether `exe` lives somewhere that stays when this session ends: not inside a mounted
@@ -166,7 +187,7 @@ fn install_in(
                         ("path", &file.display().to_string()),
                         ("error", &e.to_string()),
                     ],
-                ))
+                ));
             }
         };
         let line = (!mentions_dir(&text, &dir)).then(|| path_line(&dir, shell));
@@ -182,7 +203,7 @@ fn install_in(
                     )
                 })?;
             }
-            fs::write(&file, next).map_err(|e| {
+            write_file(&file, &next).map_err(|e| {
                 trf(
                     "Could not write {path}: {error}",
                     &[
@@ -197,6 +218,18 @@ fn install_in(
     Ok(Installed { link, startup })
 }
 
+/// Writes `text` to `file` through a temporary file beside it, then renames it into place:
+/// a write that fails leaves the player's profile as it was, never truncated.
+fn write_file(file: &Path, text: &str) -> io::Result<()> {
+    let temp = file.with_extension("horizon-tmp");
+    fs::write(&temp, text)?;
+    if let Err(e) = fs::rename(&temp, file) {
+        let _ = fs::remove_file(&temp);
+        return Err(e);
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn symlink(target: &Path, at: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(target, at)
@@ -206,8 +239,14 @@ fn symlink(target: &Path, at: &Path) -> io::Result<()> {
 fn symlink(_target: &Path, _at: &Path) -> io::Result<()> {
     Err(io::Error::new(
         io::ErrorKind::Unsupported,
-        "Only Unix systems have symbolic links.",
+        tr("Only Unix systems have symbolic links."),
     ))
+}
+
+/// Whether a link's target is one Horizon made: a launcher binary, wherever its app is now.
+/// A link to anything else is the player's and is never replaced or removed.
+fn managed(target: &Path) -> bool {
+    target.file_name() == Some(OsStr::new(crate::backend::LAUNCHER_BINARY))
 }
 
 /// Makes `at` a link to `exe`: leaves the one already right, retargets Horizon's own, and
@@ -215,8 +254,15 @@ fn symlink(_target: &Path, _at: &Path) -> io::Result<()> {
 fn put_link(exe: &Path, at: &Path) -> Result<(), String> {
     match fs::symlink_metadata(at) {
         Ok(meta) if meta.file_type().is_symlink() => {
-            if fs::read_link(at).ok().as_deref() == Some(exe) {
+            let target = fs::read_link(at).ok();
+            if target.as_deref() == Some(exe) {
                 return Ok(());
+            }
+            if !target.as_deref().is_some_and(managed) {
+                return Err(trf(
+                    "{path} is not a link Horizon made; leaving it.",
+                    &[("path", &at.display().to_string())],
+                ));
             }
             fs::remove_file(at).map_err(|e| {
                 trf(
@@ -232,7 +278,7 @@ fn put_link(exe: &Path, at: &Path) -> Result<(), String> {
             return Err(trf(
                 "{path} is not a link Horizon made; leaving it.",
                 &[("path", &at.display().to_string())],
-            ))
+            ));
         }
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => {
@@ -242,7 +288,7 @@ fn put_link(exe: &Path, at: &Path) -> Result<(), String> {
                     ("path", &at.display().to_string()),
                     ("error", &e.to_string()),
                 ],
-            ))
+            ));
         }
     }
     symlink(exe, at).map_err(|e| {
@@ -274,7 +320,9 @@ pub fn remove() -> Result<Removed, String> {
 fn remove_in(home: &Path) -> Result<Removed, String> {
     let link = link_path(home);
     let mut removed = Removed::default();
-    if fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink()) {
+    let ours = fs::symlink_metadata(&link).is_ok_and(|meta| meta.file_type().is_symlink())
+        && fs::read_link(&link).is_ok_and(|target| managed(&target));
+    if ours {
         fs::remove_file(&link).map_err(|e| {
             trf(
                 "Could not remove {path}: {error}",
@@ -294,7 +342,7 @@ fn remove_in(home: &Path) -> Result<Removed, String> {
         if next == text {
             continue;
         }
-        fs::write(&file, next).map_err(|e| {
+        write_file(&file, &next).map_err(|e| {
             trf(
                 "Could not write {path}: {error}",
                 &[
@@ -351,7 +399,11 @@ mod tests {
     #[test]
     fn fish_gets_fish_syntax() {
         let line = path_line(Path::new("/home/me/.local/bin"), "fish");
-        assert!(line.starts_with("fish_add_path --prepend "), "{line}");
+        // --path: this shell's PATH, not the universal fish_user_paths the file can't remove.
+        assert!(
+            line.starts_with("fish_add_path --path --prepend "),
+            "{line}"
+        );
         assert!(!line.contains("export PATH"), "{line}");
     }
 
@@ -365,6 +417,31 @@ mod tests {
             dir
         ));
         assert!(!mentions_dir("export PATH=\"/usr/bin:$PATH\"", dir));
+        // A comment mentions it without putting it on the PATH.
+        assert!(!mentions_dir("# Add ~/.local/bin later", dir));
+        assert!(!mentions_dir(
+            "# export PATH=\"$HOME/.local/bin:$PATH\"",
+            dir
+        ));
+    }
+
+    #[test]
+    fn bash_writes_the_startup_file_it_already_reads() {
+        let home = tempfile::tempdir().unwrap();
+        let profile = home.path().join(".profile");
+        fs::write(&profile, "export FOO=1\n").unwrap();
+        assert_eq!(startup_file("/bin/bash", home.path()), profile);
+        let login = home.path().join(".bash_login");
+        fs::write(&login, "").unwrap();
+        assert_eq!(startup_file("/bin/bash", home.path()), login);
+        let bash_profile = home.path().join(".bash_profile");
+        fs::write(&bash_profile, "").unwrap();
+        assert_eq!(startup_file("/bin/bash", home.path()), bash_profile);
+        // Removal cleans every file Bash may read, whichever one has the line.
+        let files = startup_files(home.path());
+        for file in [&profile, &login, &bash_profile] {
+            assert!(files.contains(file), "{file:?} not in {files:?}");
+        }
     }
 
     #[test]
@@ -434,6 +511,31 @@ mod tests {
             fs::read_to_string(home.path().join(".zshrc")).unwrap(),
             "export FOO=1\n"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_foreign_link_is_neither_replaced_nor_removed() {
+        let home = tempfile::tempdir().unwrap();
+        let exe = home
+            .path()
+            .join("Horizon.app/Contents/MacOS/horizon-launcher");
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, "").unwrap();
+        let wrapper = home.path().join("bin/my-wrapper");
+        fs::create_dir_all(wrapper.parent().unwrap()).unwrap();
+        fs::write(&wrapper, "").unwrap();
+        let at = link_path(home.path());
+        fs::create_dir_all(at.parent().unwrap()).unwrap();
+        symlink(&wrapper, &at).unwrap();
+
+        let error = install_in(&exe, home.path(), "/bin/zsh", None).unwrap_err();
+        assert!(error.contains("not a link Horizon made"), "{error}");
+        assert_eq!(fs::read_link(&at).unwrap(), wrapper);
+        // Removing leaves it too: it is not Horizon's to take away.
+        let removed = remove_in(home.path()).unwrap();
+        assert!(!removed.link);
+        assert_eq!(fs::read_link(&at).unwrap(), wrapper);
     }
 
     #[cfg(unix)]

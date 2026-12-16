@@ -712,9 +712,9 @@ impl Launcher {
                     0,
                     tr("Command line"),
                     note(if self.settings.cli_path() {
-                        "horizon-launcher is available in Terminal."
+                        "Horizon sets up the command line tool automatically."
                     } else {
-                        "horizon-launcher is not on your PATH."
+                        "Horizon does not set up the command line tool."
                     }),
                     Some(b.cli_path.into_any_element()),
                     &t,
