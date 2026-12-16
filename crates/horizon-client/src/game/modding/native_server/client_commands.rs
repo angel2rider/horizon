@@ -45,11 +45,10 @@ fn client_command_context(
 ) -> Option<Context> {
     let parse = tree.parse(line, registries);
     let (context, handler) = parse.executable().ok()?;
-    if handler == MOD_COMMAND {
-        Some(context.clone())
-    } else {
-        None
-    }
+    // Studio's local grammar shares the handler (chat.rs with_studio_commands), and its root
+    // is reserved to it (client_root_reserved), so the first literal tells them apart.
+    (handler == MOD_COMMAND && context.literals.first().map(String::as_str) != Some("studio"))
+        .then(|| context.clone())
 }
 
 impl Game<'_> {
@@ -144,7 +143,13 @@ fn client_arguments(
             ),
             Arg::Item(input) => Value::Item(item(input, 1)?),
             Arg::Resource(id) if matches!(ty.as_ref(), Some(ArgType::Dimension)) => {
-                dimension_value(id, |dimension| level(dimension)).ok()?
+                // The level shown, never one the server only opened for viewing: `level`
+                // resolves those too (native_viewed_levels.rs).
+                let shown = source.dimension;
+                dimension_value(id, |dimension| {
+                    level(dimension).filter(|level| level.dimension() == shown)
+                })
+                .ok()?
             }
             Arg::Resource(id) if matches!(ty.as_ref(), Some(ArgType::ResOrTagKey(_))) => {
                 resource_or_tag_value(id).ok()?
@@ -335,6 +340,34 @@ mod tests {
         assert!(arguments("here @e @s").is_none());
         // Options make the selector more than the bare local player it cannot check.
         assert!(arguments("here @s[distance=..5] @s").is_none());
+    }
+
+    #[test]
+    fn studio_commands_are_not_mod_invocations() {
+        let mut tree = chat_tree(&[mod_api::Command::new("mine <count:integer>")]);
+        let studio = tree.literal(0, "studio");
+        tree.executes(studio, MOD_COMMAND);
+        let registries = Registries::default();
+        assert!(client_command_context(&tree, "studio", &registries).is_none());
+        assert!(client_command_context(&tree, "mine 3", &registries).is_some());
+    }
+
+    #[test]
+    fn a_viewed_level_is_not_the_shown_dimension() {
+        let tree = chat_tree(&[mod_api::Command::new("dim <level:dimension>")]);
+        let context =
+            client_command_context(&tree, "dim minecraft:the_nether", &Registries::default())
+                .unwrap();
+        // A resolver that has both levels: the shown overworld and a viewed nether.
+        let both = |id: &str| {
+            let key = match id {
+                "minecraft:overworld" => DimensionKey::OVERWORLD,
+                "minecraft:the_nether" => DimensionKey::NETHER,
+                _ => return None,
+            };
+            Some(LevelRef::new(mod_api::WorldEpoch::new(1), key))
+        };
+        assert!(client_arguments(&tree, &context, &source(), both, |_, _| None).is_none());
     }
 
     #[test]
