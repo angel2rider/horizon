@@ -958,7 +958,7 @@ jobs:
           SELF_HOSTED_PARITY: ${{ vars.SELF_HOSTED_PARITY }}
         run: |
           changed=$(git diff --name-only "$(git merge-base "$BASE_SHA" HEAD)" HEAD)
-          harness=$(grep -E '^(tools/test_[a-z0-9_]+_parity\.py|tools/(parity[a-z_]*|lab)\.py|tools/parity_hosts\.json|mods/horizon/src/test/|crates/[^/]+/examples/|crates/horizon-client/src/game/[a-z_]*(fixture|harness)\.rs|\.github/workflows/parity[a-z-]*\.yml)' <<< "$changed" || true)
+          harness=$(grep -E '^(tools/test_[a-z0-9_]+_parity\.py|tools/(parity[a-z_]*|lab)\.py|tools/parity_hosts\.json|tools/differences/|mods/horizon/src/test/|crates/[^/]+/examples/|crates/horizon-client/src/game/[a-z_]*(fixture|harness)\.rs|\.github/workflows/parity[a-z-]*\.yml)' <<< "$changed" || true)
           explicit=false
           if [[ " $LABELS " == *" run-parity "* ]] || [[ " $LABELS " == *" frame-identity "* ]]; then
             explicit=true
@@ -967,8 +967,13 @@ jobs:
             echo "run=true" >> "$GITHUB_OUTPUT"
             echo "explicit=$explicit" >> "$GITHUB_OUTPUT"
             echo "The pull request runs its harnesses: ${harness:-label run-parity}"
-            if [ "$explicit" != true ] && [ "$SELF_HOSTED_PARITY" != "true" ]; then
-              echo "Automatic parity is off (SELF_HOSTED_PARITY is not true and no horizon-game runner is registered, #21695): the parity job is skipped instead of waiting a day for a runner nobody runs. Add the run-parity label to run it now, or set SELF_HOSTED_PARITY=true once such a runner is registered."
+            if [ "$explicit" != true ]; then
+              case "$SELF_HOSTED_PARITY" in
+                [Tt][Rr][Uu][Ee]) ;;
+                *)
+                  echo "Automatic parity is off (SELF_HOSTED_PARITY is not true and no horizon-game runner is registered, #21695): the parity job is skipped instead of waiting a day for a runner nobody runs. Add the run-parity label to run it now, or set SELF_HOSTED_PARITY=true once such a runner is registered."
+                  ;;
+              esac
             fi
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
