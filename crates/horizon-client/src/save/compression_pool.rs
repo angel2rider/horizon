@@ -19,12 +19,12 @@ use super::Record;
 const MIN_PARALLEL_CHUNKS: usize = 4;
 
 /// Blocks aimed for per participant (workers plus the caller, which also
-/// helps drain the batch): enough blocks to balance unequal record costs,
-/// without an atomic claim per record.
-const CLAIMS_PER_PARTICIPANT: usize = 4;
-/// The most records one claim takes, so the last claim cannot strand a
-/// long tail on one participant while the others idle.
-const MAX_CLAIM_BLOCK: usize = 16;
+/// helps drain the batch): enough blocks to balance unequal record costs
+/// without stranding a long tail, while cutting atomic claims by up to 4x.
+const CLAIMS_PER_PARTICIPANT: usize = 16;
+/// The most records one claim takes, kept small so the last claim cannot
+/// strand a long tail on one participant while the others idle.
+const MAX_CLAIM_BLOCK: usize = 4;
 
 fn claim_block(count: usize, workers: usize) -> usize {
     if count == 0 || workers == 0 {
@@ -36,12 +36,17 @@ fn claim_block(count: usize, workers: usize) -> usize {
     count.div_ceil(participants).clamp(1, MAX_CLAIM_BLOCK)
 }
 
+type WorkFn = Arc<dyn Fn(usize) + Send + Sync>;
+
 struct Batch {
-    work: Box<dyn Fn(usize) + Send + Sync>,
+    /// Cleared by the caller once `batch` is removed from `inner.queue`, so
+    /// the closure (and any `Arc`s it holds, such as `OnceLock` result slots)
+    /// is guaranteed dropped before `run()` returns.
+    work: Mutex<Option<WorkFn>>,
     count: usize,
     claim: usize,
     next: AtomicUsize,
-    remaining: AtomicUsize,
+    participants: AtomicUsize,
     done_lock: Mutex<bool>,
     done: Condvar,
 }
@@ -106,15 +111,18 @@ impl CompressionPool {
             return;
         }
         if count == 1 || self.workers == 0 {
-            work(0);
+            for i in 0..count {
+                work(i);
+            }
             return;
         }
+        let work_arc: WorkFn = Arc::new(work);
         let batch = Arc::new(Batch {
-            work: Box::new(work),
+            work: Mutex::new(Some(Arc::clone(&work_arc))),
             count,
             claim: claim_block(count, self.workers),
             next: AtomicUsize::new(0),
-            remaining: AtomicUsize::new(count),
+            participants: AtomicUsize::new(1),
             done_lock: Mutex::new(false),
             done: Condvar::new(),
         });
@@ -123,16 +131,72 @@ impl CompressionPool {
             queue.push_back(Arc::clone(&batch));
             self.inner.wake.notify_all();
         }
+        let cleanup = CallerCleanup {
+            inner: &self.inner,
+            batch: &batch,
+            work: Some(work_arc),
+        };
+        let work_ref = cleanup.work.as_ref().unwrap();
         while let Some(range) = next_block(&batch) {
-            run_block(&batch, range);
+            for i in range {
+                work_ref(i);
+            }
         }
-        let mut finished = batch.done_lock.lock().unwrap_or_else(|e| e.into_inner());
-        while !*finished {
-            finished = batch.done.wait(finished).unwrap_or_else(|e| e.into_inner());
+        drop(cleanup);
+    }
+}
+
+struct CallerCleanup<'a> {
+    inner: &'a Inner,
+    batch: &'a Arc<Batch>,
+    work: Option<WorkFn>,
+}
+
+impl Drop for CallerCleanup<'_> {
+    fn drop(&mut self) {
+        drop(self.work.take());
+        {
+            let mut queue = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(pos) = queue.iter().position(|b| Arc::ptr_eq(b, self.batch)) {
+                queue.remove(pos);
+            }
+            *self.batch.work.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
-        let mut queue = self.inner.queue.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(pos) = queue.iter().position(|b| Arc::ptr_eq(b, &batch)) {
-            queue.remove(pos);
+        if self.batch.participants.fetch_sub(1, Ordering::AcqRel) > 1 {
+            let mut finished = self
+                .batch
+                .done_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            while !*finished {
+                finished = self
+                    .batch
+                    .done
+                    .wait(finished)
+                    .unwrap_or_else(|e| e.into_inner());
+            }
+        }
+    }
+}
+
+struct ParticipantGuard<'a> {
+    batch: &'a Batch,
+    work: Option<WorkFn>,
+}
+
+impl Drop for ParticipantGuard<'_> {
+    fn drop(&mut self) {
+        // Drop the closure before signalling completion so the caller's
+        // `Arc::try_unwrap` on captured state sees strong count 1 on return.
+        drop(self.work.take());
+        if self.batch.participants.fetch_sub(1, Ordering::AcqRel) == 1 {
+            let mut finished = self
+                .batch
+                .done_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            *finished = true;
+            self.batch.done.notify_all();
         }
     }
 }
@@ -145,73 +209,64 @@ fn next_block(batch: &Batch) -> Option<Range<usize>> {
     Some(start..(start + batch.claim).min(batch.count))
 }
 
-fn run_block(batch: &Arc<Batch>, range: Range<usize>) {
-    struct Guard<'a>(&'a Arc<Batch>, usize);
-    impl Drop for Guard<'_> {
-        fn drop(&mut self) {
-            // One subtraction for the whole claimed block, taken even when
-            // the work panics part-way through it, so the batch can finish.
-            if self.1 > 0 && self.0.remaining.fetch_sub(self.1, Ordering::SeqCst) == self.1 {
-                let mut finished = self.0.done_lock.lock().unwrap_or_else(|e| e.into_inner());
-                *finished = true;
-                self.0.done.notify_all();
-            }
-        }
-    }
-    let _guard = Guard(batch, range.len());
-    for i in range {
-        (batch.work)(i);
-    }
-}
-
 fn worker_loop(weak_inner: Weak<Inner>) {
     let mut release_seen = horizon_threads::release_seen();
     loop {
-        let batch = {
+        let (batch, work) = {
             let inner = match weak_inner.upgrade() {
                 Some(inner) => inner,
                 None => return,
             };
             let mut queue = inner.queue.lock().unwrap_or_else(|e| e.into_inner());
-            while queue.is_empty() && !inner.shutdown.load(Ordering::Relaxed) {
-                let (next, wait) = inner
-                    .wake
-                    .wait_timeout(queue, horizon_threads::RELEASE_POLL)
-                    .unwrap_or_else(|e| e.into_inner());
-                queue = next;
-                // Give back what the server freed into this thread's heap
-                // when it asks (`release_everywhere`).
-                if wait.timed_out() && horizon_threads::release_asked(&mut release_seen) {
-                    drop(queue);
-                    horizon_threads::release_free_memory();
-                    queue = inner.queue.lock().unwrap_or_else(|e| e.into_inner());
+            loop {
+                while queue.is_empty() && !inner.shutdown.load(Ordering::Relaxed) {
+                    let (next, wait) = inner
+                        .wake
+                        .wait_timeout(queue, horizon_threads::RELEASE_POLL)
+                        .unwrap_or_else(|e| e.into_inner());
+                    queue = next;
+                    // Give back what the server freed into this thread's heap
+                    // when it asks (`release_everywhere`).
+                    if wait.timed_out() && horizon_threads::release_asked(&mut release_seen) {
+                        drop(queue);
+                        horizon_threads::release_free_memory();
+                        queue = inner.queue.lock().unwrap_or_else(|e| e.into_inner());
+                    }
                 }
-            }
-            if inner.shutdown.load(Ordering::Relaxed) && queue.is_empty() {
-                return;
-            }
-            queue.front().cloned()
-        };
-        if let Some(batch) = batch {
-            let mut did_work = false;
-            while let Some(range) = next_block(&batch) {
-                did_work = true;
-                run_block(&batch, range);
-            }
-            // Asked while batches keep coming (no gap for the timed check
-            // above): give it back between two.
-            if horizon_threads::release_asked(&mut release_seen) {
-                horizon_threads::release_free_memory();
-            }
-            if !did_work && let Some(inner) = weak_inner.upgrade() {
-                let mut queue = inner.queue.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(front) = queue.front()
-                    && Arc::ptr_eq(front, &batch)
-                    && front.next.load(Ordering::Relaxed) >= front.count
-                {
+                if inner.shutdown.load(Ordering::Relaxed) && queue.is_empty() {
+                    return;
+                }
+                let Some(front) = queue.front() else {
+                    continue;
+                };
+                if front.next.load(Ordering::Relaxed) >= front.count {
                     queue.pop_front();
+                    continue;
                 }
+                let work = front.work.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let Some(work) = work else {
+                    queue.pop_front();
+                    continue;
+                };
+                front.participants.fetch_add(1, Ordering::AcqRel);
+                break (Arc::clone(front), work);
             }
+        };
+        let guard = ParticipantGuard {
+            batch: &batch,
+            work: Some(work),
+        };
+        let work_ref = guard.work.as_ref().unwrap();
+        while let Some(range) = next_block(&batch) {
+            for i in range {
+                work_ref(i);
+            }
+        }
+        drop(guard);
+        // Asked while batches keep coming (no gap for the timed check
+        // above): give it back between two.
+        if horizon_threads::release_asked(&mut release_seen) {
+            horizon_threads::release_free_memory();
         }
     }
 }
@@ -242,26 +297,25 @@ pub fn compress_records_with_pool(
         return records.iter().map(|(_, r)| compress(r)).collect();
     }
     let records_arc: Arc<[Record]> = records.iter().map(|(_, r)| (*r).clone()).collect();
-    // One result slot per record, each behind its own lock. A claimed block
-    // writes disjoint slots, so publishing a record never waits on a lock
-    // another worker holds for a different record.
-    let slots: Arc<[Mutex<Option<io::Result<Option<ChunkRecord>>>>]> =
-        Arc::from((0..count).map(|_| Mutex::new(None)).collect::<Vec<_>>());
+    // One lock-free write-once slot per record. Claimed blocks write disjoint
+    // slots, and `pool.run` drops the closure before returning so we can
+    // unwrap the `Arc` and consume each slot in record order without locking.
+    let slots: Arc<Vec<OnceLock<io::Result<Option<ChunkRecord>>>>> =
+        Arc::new((0..count).map(|_| OnceLock::new()).collect());
 
     let recs = Arc::clone(&records_arc);
     let res_slots = Arc::clone(&slots);
     pool.run(count, move |i| {
         let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| compress(&recs[i])))
             .unwrap_or_else(|_| Err(io::Error::other("chunk compression worker panicked")));
-        *res_slots[i].lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+        let _ = res_slots[i].set(res);
     });
 
-    slots
-        .iter()
+    Arc::try_unwrap(slots)
+        .expect("compression pool workers finished before run() returned")
+        .into_iter()
         .map(|slot| {
-            slot.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .take()
+            slot.into_inner()
                 .unwrap_or_else(|| Err(io::Error::other("compression slot unpopulated")))
         })
         .collect()
