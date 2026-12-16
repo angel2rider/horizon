@@ -919,10 +919,6 @@ impl PackReload {
     pub(super) fn kind(&self) -> ReloadKind {
         self.kind
     }
-    /// The checkpoint index's `reload_overlay` stage.
-    pub(super) fn stage(&self) -> mod_api::ReloadOverlayStage {
-        reload_overlay_stage(self.progress.checkpoint().0)
-    }
     /// The overlay's checkpoint once: its line, fraction and stage describe one value,
     /// not three loads the staging worker may have moved between.
     pub(super) fn checkpoint(&self) -> (&'static str, f32, mod_api::ReloadOverlayStage) {
