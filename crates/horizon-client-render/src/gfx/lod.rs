@@ -142,6 +142,12 @@ impl TakenColumns {
 }
 
 impl LodTracker {
+    /// Whether removed or replaced tiles are still fading out before
+    /// `upload_lods` drops them (`dying` or `previous`).
+    pub(super) fn has_fading(&self) -> bool {
+        !self.dying.is_empty() || !self.previous.is_empty()
+    }
+
     /// Gives back the capacity a larger far view grew the sets to but the
     /// tiles that left no longer use (`Renderer::release_settled_memory`,
     /// #19332).
@@ -661,9 +667,11 @@ impl Renderer {
     }
 
     /// Whether queued tile meshes (and the removals joining them) are still
-    /// waiting for `upload_lods`: a release should wait for them too.
+    /// waiting for `upload_lods`, or removed/replaced tiles or retiring
+    /// sections are still fading out before they are dropped: a settled
+    /// memory release should wait for them too.
     pub fn lod_batch_pending(&self) -> bool {
-        self.lod_pending.is_some()
+        self.lod_pending.is_some() || self.lod_tracker.has_fading() || !self.lod_leaving.is_empty()
     }
 
     /// Uploads queued tile meshes for about `budget` (at least one), then,
@@ -1423,5 +1431,42 @@ mod tests {
             None,
             &current,
         ));
+    }
+
+    #[test]
+    fn tracker_reports_fading_until_dying_and_previous_drain() {
+        let mut lods: Tiles<u32> = Tiles::default();
+        let mut tracker = LodTracker::default();
+        let key = TileKey {
+            x: 1,
+            z: 2,
+            level: 1,
+        };
+        let t0 = Instant::now();
+        let empty = FxHashSet::default();
+        assert!(!tracker.has_fading());
+
+        let mut tile = whole_tile(1, Some(t0));
+        tile.previous = Some(Box::new(StandIn {
+            mesh: 0,
+            bounds: tile.bounds,
+            since: Some(t0),
+        }));
+        lods.insert(key, tile);
+        tracker.record_uploaded(key, true, true);
+        assert!(tracker.has_fading(), "previous mesh is still fading");
+
+        let expired = tracker.expire_previous(&mut lods, t0 + FADE);
+        assert_eq!(expired, [0]);
+        assert!(!tracker.has_fading());
+
+        tracker.finish_batch(&mut lods, [key].into_iter().collect(), None, &empty, t0);
+        assert!(tracker.has_fading(), "removed tile is still dying");
+
+        for faded in tracker.collect_faded(&lods, t0 + FADE) {
+            tracker.remove(&faded);
+            lods.remove(&faded);
+        }
+        assert!(!tracker.has_fading());
     }
 }
