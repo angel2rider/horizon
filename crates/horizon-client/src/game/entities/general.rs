@@ -338,22 +338,33 @@ impl GeneralEntityRecord {
 /// The deepest nesting of one record compound's own data, the passenger
 /// wrappers excluded: each riding record is a compound of the same shape as
 /// its root, so its depth is checked where it is read, and the passenger
-/// chain has its own bound ([`limits::MAX_PASSENGER_DEPTH`]).
-fn data_nesting(tag: &Tag, passengers_key: &horizon_core::nbt::JavaString) -> u32 {
+/// chain has its own bound ([`limits::MAX_PASSENGER_DEPTH`]). A mob riding the
+/// row ([`format::MOB_PASSENGERS`]) is excluded too: the mob loader reads it and
+/// bounds it itself.
+fn data_nesting(
+    tag: &Tag,
+    passengers_key: &horizon_core::nbt::JavaString,
+    mobs_key: &horizon_core::nbt::JavaString,
+) -> u32 {
     match tag {
         Tag::Compound(map) => {
-            let riders = map.get(passengers_key);
+            let riders = [map.get(passengers_key), map.get(mobs_key)];
             1 + map
                 .values()
-                .filter(|value| !riders.is_some_and(|riding| std::ptr::eq(*value, riding)))
-                .map(|value| data_nesting(value, passengers_key))
+                .filter(|value| {
+                    !riders
+                        .iter()
+                        .flatten()
+                        .any(|riding| std::ptr::eq(*value, *riding))
+                })
+                .map(|value| data_nesting(value, passengers_key, mobs_key))
                 .max()
                 .unwrap_or(0)
         }
         Tag::List(values) => {
             1 + values
                 .iter()
-                .map(|value| data_nesting(value, passengers_key))
+                .map(|value| data_nesting(value, passengers_key, mobs_key))
                 .max()
                 .unwrap_or(0)
         }
@@ -413,7 +424,8 @@ pub(super) fn nbt_size(tag: &Tag) -> u64 {
 /// nothing is read from a record that refused.
 fn record_from_compound(tag: &Tag) -> Result<GeneralEntityRecord, GeneralRecordError> {
     let passengers_key = horizon_core::nbt::JavaString::from(format::PASSENGERS);
-    let nesting = data_nesting(tag, &passengers_key);
+    let mobs_key = horizon_core::nbt::JavaString::from(format::MOB_PASSENGERS);
+    let nesting = data_nesting(tag, &passengers_key, &mobs_key);
     if nesting > limits::MAX_NESTING {
         return Err(GeneralRecordError::NestingTooDeep { depth: nesting });
     }
@@ -1922,6 +1934,21 @@ mod tests {
             })
         );
         assert!(record_from_compound(&deeply(limits::MAX_NESTING - 1)).is_ok());
+        // A mob riding the row is not this record's data: the mob loader bounds
+        // it, so its own nesting never refuses the general tree.
+        let mut tag = record([1, 2, 3, 4], "mymod:robot").to_tag();
+        let mut nested = Tag::Compound(Default::default());
+        for _ in 1..=limits::MAX_NESTING {
+            let mut next = Tag::Compound(Default::default());
+            if let Tag::Compound(map) = &mut next {
+                map.insert("inner".into(), nested);
+            }
+            nested = next;
+        }
+        if let Tag::Compound(map) = &mut tag {
+            map.insert(format::MOB_PASSENGERS.into(), Tag::List(vec![nested]));
+        }
+        assert!(record_from_compound(&tag).is_ok());
         // The deepest legal passenger chain (16 riders) is not data nesting.
         let mut root = record([1, 2, 3, 4], "mymod:robot");
         let mut node = &mut root;
