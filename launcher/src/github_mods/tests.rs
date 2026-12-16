@@ -694,3 +694,159 @@ fn installed_mods_reports_what_the_game_finds_and_what_is_on() {
     fs::remove_dir_all(home).unwrap();
     fs::remove_dir_all(source).unwrap();
 }
+
+#[test]
+fn plan_with_fetcher_resolves_transitive_requirements_from_fetched_manifests() {
+    let zoom = mnode("zoom", "0.1.0", vec![req("lib", "^1")]);
+    let catalogue = FakeCatalogue(vec![
+        ("lib".into(), vec![cver("1.0.0", "sha-lib1", vec![])]),
+        ("core".into(), vec![cver("1.2.0", "sha-core12", vec![])]),
+    ]);
+    let mut fetched_ids = Vec::new();
+    let plan = plan_with_fetcher(&[zoom], &[], &catalogue, |dep| {
+        fetched_ids.push(dep.id.clone());
+        Ok(match dep.id.as_str() {
+            "lib" => vec![req("core", "^1")],
+            _ => Vec::new(),
+        })
+    })
+    .unwrap();
+    assert_eq!(fetched_ids, ["lib", "core"]);
+    assert_eq!(
+        plan.install,
+        vec![
+            ResolvedDep {
+                id: "core".into(),
+                version: "1.2.0".into(),
+                sha256: "sha-core12".into(),
+            },
+            ResolvedDep {
+                id: "lib".into(),
+                version: "1.0.0".into(),
+                sha256: "sha-lib1".into(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn install_planned_rolls_back_registry_enable_and_first_mod_when_second_fails() {
+    let home = tree("planned-rollback");
+    let source = tree("planned-rollback-src");
+    // Pre-existing disabled mod that the plan will turn on.
+    project(&source.join("off"), "off", SHA);
+    let off_bytes = pack(&find_mods(&source.join("off")).unwrap()[0]).unwrap();
+    let off_file = home.join(INSTALLED).join("off.hmod");
+    fs::create_dir_all(off_file.parent().unwrap()).unwrap();
+    fs::write(&off_file, &off_bytes).unwrap();
+    java::set_enabled(&home, "off", false).unwrap();
+
+    // First selected mod commits cleanly; second points to a missing file so commit fails.
+    project(&source.join("zoom"), "zoom", SHA);
+    let zoom_bytes = pack(&find_mods(&source.join("zoom")).unwrap()[0]).unwrap();
+    let zoom = checked(&zoom_bytes, &source.join("out")).unwrap();
+    let missing_keys = Packed {
+        id: "keys".into(),
+        version: "0.1.0".into(),
+        file: source.join("does-not-exist.hmod"),
+        sha256: String::new(),
+        requirements: Vec::new(),
+    };
+    let found = Resolved {
+        owner: "acme".into(),
+        repo: "pack".into(),
+        tag: None,
+        commit: SHA.into(),
+        asset: None,
+    };
+    let plan = Plan {
+        install: vec![ResolvedDep {
+            id: "lib".into(),
+            version: "1.0.0".into(),
+            sha256: "sha-lib1".into(),
+        }],
+        enable: vec![TurnOn {
+            id: "off".into(),
+            version: "0.1.0".into(),
+        }],
+        assumed: Vec::new(),
+    };
+
+    let err = install_planned_with(
+        &home,
+        &found,
+        &[zoom, missing_keys],
+        &plan,
+        &|_, _| {},
+        |id, version, sha, home, _| {
+            let rel = format!("{INSTALLED}/{id}.hmod");
+            write(&home.join(&rel), "registry-dep");
+            let entry = crate::browser::installed::Entry {
+                source: crate::browser::SourceId::Horizon,
+                project: id.into(),
+                slug: id.into(),
+                title: id.into(),
+                kind: crate::browser::Kind::Mod,
+                version: version.into(),
+                number: version.into(),
+                file: rel,
+                checksum: format!("SHA-256:{sha}"),
+                page: String::new(),
+                dependency: true,
+                verdict: None,
+                skipped: Vec::new(),
+                namespaces: Vec::new(),
+            };
+            let mut list = crate::browser::installed::Installed::load(home)?;
+            list.entries.push(entry.clone());
+            list.save(home)?;
+            Ok(vec![entry])
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.contains("Nothing was installed."), "{err}");
+    assert!(!home.join(INSTALLED).join("zoom.hmod").exists());
+    assert!(origin(&home, "zoom").is_none());
+    assert!(!java::is_enabled(&home, "zoom"));
+    assert!(!java::is_enabled(&home, "off"));
+    assert!(!home.join(INSTALLED).join("lib.hmod").exists());
+    assert!(crate::browser::installed::Installed::load(&home)
+        .unwrap()
+        .find(crate::browser::SourceId::Horizon, "lib")
+        .is_none());
+    let _ = fs::remove_dir_all(home);
+    let _ = fs::remove_dir_all(source);
+}
+
+#[test]
+fn rollback_reports_remove_file_failures_on_fresh_installs() {
+    let home = tree("rollback-remove-err");
+    // A directory at the mod's file path makes fs::remove_file fail on every platform.
+    let stuck_file = home.join(INSTALLED).join("zoom.hmod");
+    fs::create_dir_all(&stuck_file).unwrap();
+    let origin_file = origin_path(&home, "zoom");
+    write(&origin_file, "{}");
+    java::set_enabled(&home, "zoom", true).unwrap();
+
+    let problems = rollback(
+        &home,
+        &[GithubPrior {
+            id: "zoom".into(),
+            file: stuck_file.clone(),
+            backup: None,
+            origin: None,
+            enabled: false,
+        }],
+        &[],
+        &[],
+        &[],
+    );
+    assert!(
+        problems.iter().any(|p| p.contains("zoom")),
+        "expected removal failure to be reported, got {problems:?}"
+    );
+    assert!(!origin_file.exists(), "origin should still be cleaned up");
+    assert!(!java::is_enabled(&home, "zoom"));
+    let _ = fs::remove_dir_all(home);
+}

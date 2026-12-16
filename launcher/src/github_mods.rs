@@ -969,6 +969,38 @@ impl Catalogue for RegistryCatalogue {
     }
 }
 
+/// Resolves `selected_nodes` against `installed` and `catalogue`, fetching each planned registry
+/// dependency through `fetch_manifest` so its own manifest requirements are resolved too.
+fn plan_with_fetcher(
+    selected_nodes: &[Node],
+    installed: &[InstalledMod],
+    catalogue: &dyn Catalogue,
+    mut fetch_manifest: impl FnMut(&ResolvedDep) -> Result<Vec<Requirement>, String>,
+) -> Result<Plan, String> {
+    let mut fetched: Vec<Node> = Vec::new();
+    loop {
+        let plan = resolve_plan(selected_nodes, installed, &fetched, catalogue)?;
+        let pending: Vec<ResolvedDep> = plan
+            .install
+            .iter()
+            .filter(|d| !fetched.iter().any(|n| n.id == d.id))
+            .cloned()
+            .collect();
+        if pending.is_empty() {
+            return Ok(plan);
+        }
+        for dep in pending {
+            let requirements = fetch_manifest(&dep)?;
+            fetched.push(Node {
+                id: dep.id.clone(),
+                version: dep.version.clone(),
+                sha256: Some(dep.sha256.clone()),
+                requirements,
+            });
+        }
+    }
+}
+
 /// The plan for installing `selected` into `home`: every required mod resolved and, for a
 /// registry mod that must be installed, downloaded and checked against the registry index so
 /// that what its manifest itself requires is in the plan too. Nothing in `home` changes: the
@@ -989,46 +1021,26 @@ pub fn plan_for(home: &Path, selected: &[Packed]) -> Result<Plan, String> {
     let installed = installed_mods(home);
     let folder = unique_scratch("registry-requirements");
     fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let plan = (|| -> Result<Plan, String> {
-        let mut fetched: Vec<Node> = Vec::new();
-        loop {
-            let plan = resolve_plan(&selected_nodes, &installed, &fetched, &RegistryCatalogue)?;
-            let pending: Vec<ResolvedDep> = plan
-                .install
-                .iter()
-                .filter(|d| !fetched.iter().any(|n| n.id == d.id))
-                .cloned()
-                .collect();
-            if pending.is_empty() {
-                return Ok(plan);
-            }
-            for dep in pending {
-                let dir = folder.join(format!("{}-{}", dep.id, dep.version));
-                fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-                let path = crate::browser::horizon::fetch_verified(
-                    &dep.id,
-                    &dep.version,
-                    &dep.sha256,
-                    &dir,
-                    &|_, _| {},
-                )?;
-                let package = horizon_platform::mod_package::Package::read(&path)
-                    .map_err(|e| format!("{} {}: {e}", dep.id, dep.version))?;
-                if package.manifest.id != dep.id || package.manifest.version != dep.version {
-                    return Err(format!(
-                        "{} {}: the registry file is {} {}, not the mod the index lists.",
-                        dep.id, dep.version, package.manifest.id, package.manifest.version
-                    ));
-                }
-                fetched.push(Node {
-                    id: dep.id.clone(),
-                    version: dep.version.clone(),
-                    sha256: Some(dep.sha256.clone()),
-                    requirements: requirements_of(&package.manifest),
-                });
-            }
+    let plan = plan_with_fetcher(&selected_nodes, &installed, &RegistryCatalogue, |dep| {
+        let dir = folder.join(format!("{}-{}", dep.id, dep.version));
+        fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let path = crate::browser::horizon::fetch_verified(
+            &dep.id,
+            &dep.version,
+            &dep.sha256,
+            &dir,
+            &|_, _| {},
+        )?;
+        let package = horizon_platform::mod_package::Package::read(&path)
+            .map_err(|e| format!("{} {}: {e}", dep.id, dep.version))?;
+        if package.manifest.id != dep.id || package.manifest.version != dep.version {
+            return Err(format!(
+                "{} {}: the registry file is {} {}, not the mod the index lists.",
+                dep.id, dep.version, package.manifest.id, package.manifest.version
+            ));
         }
-    })();
+        Ok(requirements_of(&package.manifest))
+    });
     let _ = fs::remove_dir_all(&folder);
     plan
 }
@@ -1062,6 +1074,15 @@ fn backup_of(file: &Path, backup: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
+/// Removes `path` if it exists; a missing file is already gone, any other error is reported.
+fn remove_if_present(path: &Path) -> Result<(), String> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("{}: {e}", path.display())),
+    }
+}
+
 /// Rolls a failed [`install_planned`] back to what each prior snapshot held, best effort: every
 /// failure to restore is reported, so the caller can say nothing was installed only when this
 /// list is empty.
@@ -1074,31 +1095,43 @@ fn rollback(
 ) -> Vec<String> {
     let mut problems = Vec::new();
     for prior in github.iter().rev() {
-        let result = (|| -> Result<(), String> {
-            match &prior.backup {
-                Some(backup) => {
-                    if let Some(parent) = prior.file.parent() {
-                        fs::create_dir_all(parent)
-                            .map_err(|e| format!("{}: {e}", parent.display()))?;
+        let mut step_problems = Vec::new();
+        match &prior.backup {
+            Some(backup) => {
+                if let Some(parent) = prior.file.parent() {
+                    if let Err(e) = fs::create_dir_all(parent) {
+                        step_problems.push(format!("{}: {e}", parent.display()));
                     }
-                    fs::copy(backup, &prior.file)
-                        .map_err(|e| format!("{}: {e}", prior.file.display()))?;
-                    match &prior.origin {
-                        Some(text) => fs::write(origin_path(home, &prior.id), text)
-                            .map_err(|e| e.to_string())?,
-                        None => {
-                            let _ = fs::remove_file(origin_path(home, &prior.id));
+                }
+                if let Err(e) = fs::copy(backup, &prior.file) {
+                    step_problems.push(format!("{}: {e}", prior.file.display()));
+                }
+                match &prior.origin {
+                    Some(text) => {
+                        if let Err(e) = fs::write(origin_path(home, &prior.id), text) {
+                            step_problems.push(e.to_string());
+                        }
+                    }
+                    None => {
+                        if let Err(e) = remove_if_present(&origin_path(home, &prior.id)) {
+                            step_problems.push(e);
                         }
                     }
                 }
-                None => {
-                    let _ = fs::remove_file(&prior.file);
-                    let _ = fs::remove_file(origin_path(home, &prior.id));
+            }
+            None => {
+                if let Err(e) = remove_if_present(&prior.file) {
+                    step_problems.push(e);
+                }
+                if let Err(e) = remove_if_present(&origin_path(home, &prior.id)) {
+                    step_problems.push(e);
                 }
             }
-            java::set_enabled(home, &prior.id, prior.enabled)
-        })();
-        if let Err(e) = result {
+        }
+        if let Err(e) = java::set_enabled(home, &prior.id, prior.enabled) {
+            step_problems.push(e);
+        }
+        for e in step_problems {
             problems.push(format!("{}: {e}", prior.id));
         }
     }
@@ -1158,6 +1191,33 @@ pub fn install_planned(
     plan: &Plan,
     progress: &dyn Fn(&str, f32),
 ) -> Result<Vec<Origin>, String> {
+    install_planned_with(
+        home,
+        found,
+        selected,
+        plan,
+        progress,
+        crate::browser::horizon::install_pinned,
+    )
+}
+
+fn install_planned_with<F>(
+    home: &Path,
+    found: &Resolved,
+    selected: &[Packed],
+    plan: &Plan,
+    progress: &dyn Fn(&str, f32),
+    mut install_registry: F,
+) -> Result<Vec<Origin>, String>
+where
+    F: FnMut(
+        &str,
+        &str,
+        &str,
+        &Path,
+        &dyn Fn(&str, f32),
+    ) -> Result<Vec<crate::browser::installed::Entry>, String>,
+{
     // Refused before anything moves: a selected mod that would replace a mod that wasn't
     // installed from GitHub stops the whole install, registry deps included.
     for p in selected {
@@ -1251,7 +1311,7 @@ pub fn install_planned(
     let commit = (|| -> Result<Vec<Origin>, String> {
         for dep in &plan.install {
             progress(&format!("{} {}", dep.id, dep.version), 0.0);
-            done_registry.extend(crate::browser::horizon::install_pinned(
+            done_registry.extend(install_registry(
                 &dep.id,
                 &dep.version,
                 &dep.sha256,

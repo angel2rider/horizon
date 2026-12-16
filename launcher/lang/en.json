@@ -605,6 +605,7 @@
   "Install new versions automatically": "Install new versions automatically",
   "Install selected build": "Install selected build",
   "Install to": "Install to",
+  "Install with its required mods": "Install with its required mods",
   "Install {name}": "Install {name}",
   "Install {pack} {version} in {instance}?": "Install {pack} {version} in {instance}?",
   "Installation canceled.": "Installation canceled.",
