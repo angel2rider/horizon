@@ -1984,6 +1984,7 @@ impl Entities {
         viewers: &mut [Viewer],
         active: &[usize],
     ) {
+        let mut heads: Vec<Vec<Head>> = viewers.iter().map(|_| Vec::new()).collect();
         for &index in active {
             let e = entities[index];
             let s = self.states.at_mut(self.states.slot_of_index(index));
@@ -2022,7 +2023,7 @@ impl Entities {
             });
             let mut encoded = false;
             let mut pairing: Option<Bodies> = None;
-            for (v, flags) in viewers.iter_mut().zip(&self.flags) {
+            for (viewer_index, (v, flags)) in viewers.iter_mut().zip(&self.flags).enumerate() {
                 let f = flags[index];
                 if f & TRACKS != 0 {
                     if self.packets.is_empty() {
@@ -2036,7 +2037,7 @@ impl Entities {
                     if v.head_sync
                         && let Some(yaw) = head
                     {
-                        v.out.extend(head_sync_body(vec![Head { id: e.id, yaw }]));
+                        heads[viewer_index].push(Head { id: e.id, yaw });
                     }
                 } else if f & SEES != 0
                     && !e.bare
@@ -2056,10 +2057,10 @@ impl Entities {
                         v.out.extend(self.bodies.to(v).iter().cloned());
                     }
                     if v.head_sync {
-                        v.out.extend(head_sync_body(vec![Head {
+                        heads[viewer_index].push(Head {
                             id: e.id,
                             yaw: e.head_yaw,
-                        }]));
+                        });
                     }
                     if v.tracker
                         .seen
@@ -2073,6 +2074,13 @@ impl Entities {
                         });
                     }
                 }
+            }
+        }
+        // One custom payload per client a tick, splitting only past MAX_HEADS: the
+        // same bytes as the parallel pass (`runs.rs`).
+        for (v, heads) in viewers.iter_mut().zip(heads) {
+            for chunk in heads.chunks(horizon_protocol::head_rotation_sync::MAX_HEADS) {
+                v.out.extend(head_sync_body(chunk.to_vec()));
             }
         }
     }
