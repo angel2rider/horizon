@@ -23,10 +23,16 @@ const SECTOR: usize = 4096;
 const ZERO_PAD: [u8; SECTOR] = [0; SECTOR];
 const HEADER: usize = SECTOR * 2;
 const MAX_COMPRESSED: usize = 64 * 1024 * 1024;
+/// Chunk size for a positioned payload read below.
+const READ_CHUNK_BYTES: usize = 64 * 1024;
 
 thread_local! {
     /// Decompression storage retained by each region-reading worker.
     static NBT_DECODE_BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    /// Initialized scratch a positioned payload read copies through, reused across reads on
+    /// this thread so its one-time zero-fill is never paid per chunk.
+    static PAYLOAD_READ_SCRATCH: RefCell<Vec<u8>> =
+        RefCell::new(vec![0u8; READ_CHUNK_BYTES]);
 }
 
 /// Whether `sync_data()` calls are skipped in `RegionFile::sync()`.
@@ -116,11 +122,11 @@ impl Read for Disk {
     }
 }
 impl Disk {
-    /// Read into `buf` at `offset`, leaving the handle's position where the
-    /// platform has a positioned read (`pread` on Unix, `seek_read` on
-    /// Windows): a chunk read is then one syscall instead of a seek and a
-    /// read. Elsewhere, and on the test disk, it seeks and reads as before,
-    /// so the bytes and their order are the same either way.
+    /// Read into `buf` at `offset`: `pread` on Unix leaves the handle's
+    /// position alone, while Windows' `seek_read` moves it to the end of what
+    /// was read, so only Unix saves the seek. Elsewhere, and on the test disk,
+    /// it seeks and reads as before, so the bytes and their order are the same
+    /// either way.
     fn read_at(&mut self, buf: &mut [u8], offset: u64) -> io::Result<usize> {
         match self {
             Self::File(file) => {
@@ -148,6 +154,7 @@ impl Disk {
 
     /// Fill `buf` from `offset`, looping over short reads the way
     /// `Read::read_exact` does: `UnexpectedEof` when the file ends first.
+    #[cfg(test)]
     fn read_exact_at(&mut self, mut buf: &mut [u8], mut offset: u64) -> io::Result<()> {
         while !buf.is_empty() {
             match self.read_at(buf, offset) {
@@ -386,11 +393,43 @@ fn read_header_with(
     Ok((offsets, timestamps))
 }
 /// The `len` inline payload bytes at `offset`: `None` when the file ends
-/// first (a truncated chunk). The positioned read leaves the handle where it
-/// was, and `read_exact_at` loops over short reads.
+/// first (a truncated chunk). The positioned read fills a thread-local
+/// scratch, then the result Vec copies only the bytes read: not a zero-filled
+/// `vec![0; len]` memset per chunk.
 fn read_payload(file: &mut Disk, offset: u64, len: usize) -> io::Result<Option<Vec<u8>>> {
-    let mut data = vec![0; len];
-    match file.read_exact_at(&mut data, offset) {
+    let mut data = Vec::with_capacity(len);
+    let mut scratch = PAYLOAD_READ_SCRATCH.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_empty() {
+            vec![0; READ_CHUNK_BYTES]
+        } else {
+            std::mem::take(&mut *slot)
+        }
+    });
+    let mut done = 0;
+    let mut result = Ok(());
+    while done < len {
+        let take = (len - done).min(scratch.len());
+        match file.read_at(&mut scratch[..take], offset + done as u64) {
+            Ok(0) => {
+                result = Err(io::ErrorKind::UnexpectedEof.into());
+                break;
+            }
+            Ok(n) => {
+                data.extend_from_slice(&scratch[..n]);
+                done += n;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                result = Err(e);
+                break;
+            }
+        }
+    }
+    if PAYLOAD_READ_SCRATCH.with(|slot| slot.borrow_mut().is_empty()) {
+        PAYLOAD_READ_SCRATCH.with(|slot| *slot.borrow_mut() = scratch);
+    }
+    match result {
         Ok(()) => Ok(Some(data)),
         Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
         Err(e) => Err(e),
