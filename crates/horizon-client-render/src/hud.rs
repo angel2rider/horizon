@@ -2584,14 +2584,16 @@ impl HudBatch {
     pub fn append(&mut self, other: &mut HudBatch) {
         let base = self.vertices.len() as u32;
         let pass = self.next_scene_pass;
-        self.next_scene_pass += other.next_scene_pass;
+        let mut passes = other.next_scene_pass;
         for (range, blend) in &mut other.blends {
             range.start += base;
             range.end += base;
             if let Blend::DepthScene { pass: at, .. } = blend {
+                passes = passes.max(*at + 1);
                 *at += pass;
             }
         }
+        self.next_scene_pass = pass + passes;
         self.blends.append(&mut other.blends);
         self.vertices.append(&mut other.vertices);
         self.patches.append(&mut other.patches);
