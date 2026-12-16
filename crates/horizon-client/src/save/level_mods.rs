@@ -384,6 +384,14 @@ pub struct MissingMod {
     pub blocks: bool,
 }
 
+impl MissingMod {
+    /// Whether opening the world loses this mod's content: it is no longer loaded, or its saved
+    /// block namespace has no registered block states now.
+    pub fn loses_content(&self) -> bool {
+        self.current_version.is_none() || self.blocks
+    }
+}
+
 /// Every saved mod that is no longer loaded and every saved block namespace nothing registers
 /// now, by id. A mod whose version changed is no loss here (`mod_mismatch` still hears it); nor is
 /// a world saved before these records, for what it does not record.
@@ -612,9 +620,16 @@ pub fn describe(m: &MissingMod) -> String {
         } else {
             current.clone()
         };
-        return crate::lang::tr(
+        let label = crate::lang::tr(
             "horizon.missing_mods.changed_entry",
             &[&m.id, &version, &current],
+        );
+        if !m.blocks {
+            return label;
+        }
+        return crate::lang::tr(
+            "horizon.missing_mods.entry_kinds",
+            &[&label, &affected_kinds(m)],
         );
     }
     let kinds = affected_kinds(m);

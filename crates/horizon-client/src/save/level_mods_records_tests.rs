@@ -172,14 +172,25 @@ fn problems_combine_a_changed_version_and_lost_blocks_by_mod() {
         content: vec![],
         namespaces: vec![],
     };
+    let combined = problems(&saved, &loaded);
     assert_eq!(
-        problems(&saved, &loaded),
+        combined,
         vec![MissingMod {
             current_version: Some("2.0.0".into()),
             blocks: true,
             ..missing_mod("machines", "1.0.0", false, false, true)
         }]
     );
+    crate::lang::scoped(crate::lang::Language::load(&[], "en_us"), || {
+        assert_eq!(
+            describe(&changed_mod("machines", "1.0.0", "2.0.0")),
+            "machines, saved with 1.0.0, now 2.0.0"
+        );
+        assert_eq!(
+            describe(&combined[0]),
+            "machines, saved with 1.0.0, now 2.0.0 (its blocks)"
+        );
+    });
 }
 
 /// A world with neither record (vanilla, or saved before Horizon kept them) has nothing missing,

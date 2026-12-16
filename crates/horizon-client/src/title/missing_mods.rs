@@ -49,10 +49,10 @@ fn entry(m: &MissingMod) -> String {
     }
 }
 
-/// Whether the list has a mod that is no longer loaded, whose content opening loses, not only
-/// one saved at another version.
+/// Whether the list has a mod whose content opening loses: no longer loaded, or loaded at another
+/// version with a saved block namespace nothing registers now.
 fn loses_content(mods: &[MissingMod]) -> bool {
-    mods.iter().any(|m| m.current_version.is_none())
+    mods.iter().any(MissingMod::loses_content)
 }
 
 /// Whether the list has a mod still loaded, at another version.

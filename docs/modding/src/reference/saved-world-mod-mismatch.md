@@ -21,10 +21,12 @@ before it opens:
   default (and Escape) and leaves every file as it was. **Back Up and Open** zips the whole
   world into the backups folder first, shows where, and opens only once the copy exists; a
   backup that fails cancels the open and says why. **Open Without a Backup** opens at once.
-- **Dedicated server:** it refuses to start that world, with one log line per missing mod and a
-  last line naming the switch: `--allowMissingMods`, or `allow = true` under `[missing_mods]`
-  in `server.toml` (off by default). With the switch it logs the same list as a warning and
-  opens.
+- **Dedicated server:** it refuses to start that world when any saved mod is missing or a saved
+  block namespace is no longer registered, with one log line per mod and a last line naming the
+  switch: `--allowMissingMods`, or `allow = true` under `[missing_mods]` in `server.toml` (off by
+  default). With the switch it logs the same list as a warning and opens. Mods still loaded at
+  another version without losing registered block namespaces are logged as warnings and do not
+  block startup.
 
 In that case the hook fires before the world opens, on the side that asks: `HostSide::Client`
 in singleplayer, the dedicated server's `HostSide::Server`, with no world loaded yet. An id a

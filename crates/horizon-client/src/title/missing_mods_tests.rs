@@ -73,6 +73,26 @@ fn changed_versions_show_both_versions_and_their_own_prompt() {
             description(&[gone(), changed()]),
             lang::get("horizon.missing_mods.mixed_description")
         );
+        // A mod loaded at another version whose saved blocks are gone loses content too, so it
+        // keeps the data-loss wording rather than the changed-only prompt.
+        let changed_lost_blocks = MissingMod {
+            code: false,
+            content: false,
+            blocks: true,
+            ..changed()
+        };
+        assert_eq!(
+            entry(&changed_lost_blocks),
+            "gone, saved with 1.0.0, now 2.0.0 (its blocks)"
+        );
+        assert_eq!(
+            count(std::slice::from_ref(&changed_lost_blocks)),
+            "Missing or changed mods: 1"
+        );
+        assert_eq!(
+            description(&[changed_lost_blocks]),
+            lang::get("horizon.missing_mods.mixed_description")
+        );
     });
 }
 
