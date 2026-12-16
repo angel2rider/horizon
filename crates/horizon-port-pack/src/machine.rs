@@ -157,7 +157,10 @@ fn output(v: &Value) -> Option<MachineOutput> {
                 None => None,
                 Some(c) => {
                     let c = c.as_f64()? as f32;
-                    (c.is_finite() && (0.0..=1.0).contains(&c)).then_some(c)?
+                    if !c.is_finite() || !(0.0..=1.0).contains(&c) {
+                        return None;
+                    }
+                    Some(c)
                 }
             };
             Some(MachineOutput {
