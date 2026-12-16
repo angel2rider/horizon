@@ -511,7 +511,7 @@ mod tests {
                 let drop = &game.dropped[0];
                 assert!(!reach.contains(drop.position), "at {at:?}");
                 assert_eq!(reach.intersects(drop.bounds()), targeted, "at {at:?}");
-                let point = targeted.then(|| [drop.position.x, drop.position.y, drop.position.z]);
+                let point = targeted.then_some([drop.position.x, drop.position.y, drop.position.z]);
                 game.sulfur_cube_pickups();
                 assert_eq!(game.mobs[0].extra.point, point, "at {at:?}");
                 assert_eq!(game.dropped.len(), 1, "at {at:?}");
