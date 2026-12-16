@@ -1235,7 +1235,38 @@ impl Package {
         &self,
         root: &Path,
     ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
-        let content = crate::Content::read(root, &self.manifest)?;
+        self.directory_files_inner(root, None)
+    }
+
+    /// [`Self::directory_files`] with the asset store: a mod declaring `[[assets.fetch]]`
+    /// reads its content through it. Fetched files are external and never packaged, so
+    /// only `content.files` are selected.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn directory_files_with_store(
+        &self,
+        root: &Path,
+        store: &Path,
+    ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
+        self.directory_files_inner(root, Some(store))
+    }
+
+    fn directory_files_inner(
+        &self,
+        root: &Path,
+        store: Option<&Path>,
+    ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let content = match store {
+            Some(store) => {
+                crate::Content::read_declaring_with_store(root, &self.manifest, &[], store)?
+            }
+            None => crate::Content::read(root, &self.manifest)?,
+        };
+        #[cfg(target_arch = "wasm32")]
+        let content = {
+            let _ = store;
+            crate::Content::read(root, &self.manifest)?
+        };
         let mut files = std::collections::BTreeMap::new();
         let mut reader = content.reader()?;
         for name in &content.files {

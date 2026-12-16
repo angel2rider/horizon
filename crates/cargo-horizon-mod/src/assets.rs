@@ -9,8 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str =
-    "usage: cargo horizon-mod use-assets <path> --url <https://…> [--take <prefix>]...";
+const USAGE: &str = "usage: cargo horizon-mod use-assets <path> --url <https://…> --take <prefix> [--take <prefix>]...";
 
 /// The game's asset store: `<game home>/assets`, beside the jar store.
 pub fn default_asset_store() -> PathBuf {
@@ -107,6 +106,9 @@ fn use_assets_in(
         )
     })?;
     let staged = fetch.stage(path, store).map_err(|e| e.to_string())?;
+    // What the loader will mount: the take selects this mod's own assets, checked
+    // against the staged file before the manifest names them.
+    fetch.resolve(store, &manifest).map_err(|e| e.to_string())?;
     let partial = manifest_path.with_extension(format!("toml.{}.partial", std::process::id()));
     let mut file = fs::OpenOptions::new()
         .write(true)
@@ -244,5 +246,37 @@ mod tests {
         assert!(err.contains("not one the player trusts"), "{err}");
         assert_eq!(fs::read_to_string(mod_dir.join(MANIFEST)).unwrap(), before);
         assert!(!store.exists());
+    }
+
+    #[test]
+    fn use_assets_refuses_a_take_outside_the_mods_namespaces() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mod_dir = tmp.path().join("mod");
+        fs::create_dir_all(&mod_dir).unwrap();
+        fs::write(
+            mod_dir.join(MANIFEST),
+            "id = 'demo'\nname = 'Demo'\nversion = '0.1.0'\napi = '0.2'\ncapabilities = ['registries']\n",
+        )
+        .unwrap();
+        let archive = tmp.path().join("original.jar");
+        let file = fs::File::create(&archive).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("assets/other/textures/a.png", options)
+            .unwrap();
+        zip.write_all(b"x").unwrap();
+        zip.finish().unwrap();
+        let store = tmp.path().join("home/assets");
+        let before = fs::read_to_string(mod_dir.join(MANIFEST)).unwrap();
+        let err = use_assets_in(
+            &mod_dir,
+            &archive,
+            vec!["assets/other".into()],
+            "https://cdn.modrinth.com/data/demo/versions/2/demo.jar".into(),
+            &store,
+        )
+        .unwrap_err();
+        assert!(err.contains("namespaces"), "{err}");
+        assert_eq!(fs::read_to_string(mod_dir.join(MANIFEST)).unwrap(), before);
     }
 }

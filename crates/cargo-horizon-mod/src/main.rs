@@ -24,8 +24,8 @@
 //! - `registry build|review|check|list`: the registry repository's CI.
 //! - `use-jar <path> [--take <prefix>]...`: list an exact original Java jar as a passive asset/data
 //!   source, optionally layering only the `assets/` and `data/` prefixes it takes.
-//! - `use-assets <path> --url <https://…> [--take <prefix>]...`: list a hash-pinned remote file
-//!   as a content mod's external assets.
+//! - `use-assets <path> --url <https://…> --take <prefix> [--take <prefix>]...`: list a
+//!   hash-pinned remote file as a content mod's external assets.
 use horizon_mod_package::{Content, Manifest, Package, manifest::MANIFEST};
 mod assets;
 mod bounded;
@@ -127,7 +127,7 @@ fn main() -> ExitCode {
                 })
                 .map(|()| println!("Run `cargo horizon-mod check`."))
         }
-        _ => Err("usage: cargo horizon-mod new <path> [--name \"Name\"] [--template content|native|wasm [--horizon <build>]] | update [--horizon <build>] | internals sync [--repo <path>] | internals add <path>… [--kind <kind>] | build [--wasm] | wasm-std <out.wasm> | run [--game <horizon-client>] [-- <game args>] | check [--uses] | check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json] | hooks <text> [--all] | sdk diff <build> <build> | fits [<file.hmod>] [--build <name>]… | registry build|review|check|list | use-jar <path> [--take <prefix>]... | use-assets <path> --url <https://…> [--take <prefix>]...".into()),
+        _ => Err("usage: cargo horizon-mod new <path> [--name \"Name\"] [--template content|native|wasm [--horizon <build>]] | update [--horizon <build>] | internals sync [--repo <path>] | internals add <path>… [--kind <kind>] | build [--wasm] | wasm-std <out.wasm> | run [--game <horizon-client>] [-- <game args>] | check [--uses] | check <file> [--kind <kind>] [--key <public key> --signature <file.minisig>] [--json] | hooks <text> [--all] | sdk diff <build> <build> | fits [<file.hmod>] [--build <name>]… | registry build|review|check|list | use-jar <path> [--take <prefix>]... | use-assets <path> --url <https://…> --take <prefix> [--take <prefix>]...".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -853,7 +853,8 @@ fn pack_prepared(
     output: &PackageOutput,
     uses: Option<&[u8]>,
 ) -> Result<(), String> {
-    let content = Content::read(root, &package.manifest)?;
+    let store = assets::default_asset_store();
+    let content = Content::read_declaring_with_store(root, &package.manifest, &[], &store)?;
     let report = horizon_mod_package::content::references::check(&content, &package.manifest)?;
     let warnings = report.format_warnings();
     if !warnings.is_empty() {
@@ -865,7 +866,7 @@ fn pack_prepared(
     if package.manifest.native.is_some() || package.manifest.wasm.is_some() {
         layouts::build(root)?;
     }
-    let mut files = package.directory_files(root)?;
+    let mut files = package.directory_files_with_store(root, &store)?;
     recipe_compat::normalize_legacy_ingredients(&mut files)?;
     if let Some(uses) = uses {
         files.insert(mod_surface::uses::USES_FILE.to_owned(), uses.to_vec());

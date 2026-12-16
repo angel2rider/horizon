@@ -6,7 +6,7 @@
 //! (docs/modding/src/reference/manifest.md) and its taken assets layer under the mod's own.
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt,
     path::{Path, PathBuf},
 };
@@ -180,18 +180,23 @@ impl AssetsFetch {
                 ));
             }
         }
-        for (index, entry) in take.iter().enumerate() {
-            for (other_index, other) in take.iter().enumerate() {
-                if index == other_index {
-                    continue;
-                }
-                if entry == other {
+        // A set, not every pair: duplicates show on insert, and each entry checks its
+        // own ancestor prefixes, which finds a covering entry in either order.
+        {
+            let mut seen = BTreeSet::new();
+            for entry in &take {
+                if !seen.insert(entry.as_str()) {
                     return Err(format!("[[assets.fetch]] take lists {entry:?} twice"));
                 }
-                if covers(other, entry) {
-                    return Err(format!(
-                        "[[assets.fetch]] take entry {entry:?} is already covered by {other:?}"
-                    ));
+            }
+            for entry in &take {
+                for (index, _) in entry.match_indices('/') {
+                    let prefix = &entry[..index];
+                    if seen.contains(prefix) {
+                        return Err(format!(
+                            "[[assets.fetch]] take entry {entry:?} is already covered by {prefix:?}"
+                        ));
+                    }
                 }
             }
         }
@@ -322,6 +327,16 @@ impl AssetsFetch {
                     reason: e.to_string(),
                 })?
                 .into_owned();
+            // The loader reads a backslash as `/`: an entry that would index under a
+            // taken name must not be one resolution never checked.
+            if name.contains('\\') && self.takes(&name.replace('\\', "/")) {
+                return Err(FetchError::Archive {
+                    path: path.clone(),
+                    reason: format!(
+                        "entry {name:?} uses a backslash, which the loader reads as a path separator"
+                    ),
+                });
+            }
             if !self.takes(&name) {
                 continue;
             }
@@ -762,6 +777,46 @@ mod tests {
         );
         assert!(crate::Manifest::parse(&format!("{BASE}{no_take}")).is_err());
         assert!(crate::Manifest::parse(&format!("{BASE}{ok}{ok}")).is_err());
+    }
+
+    #[test]
+    fn take_entries_may_not_repeat_or_nest() {
+        let fetch = || AssetsFetch {
+            url: "https://cdn.modrinth.com/one.jar".into(),
+            sha512: "a".repeat(128),
+            size: 4,
+            take: Vec::new(),
+        };
+        for bad in [
+            vec!["assets/ruby".to_string(), "assets/ruby".to_string()],
+            vec!["assets/ruby".to_string(), "assets/ruby/lang".to_string()],
+            vec!["assets/ruby/lang".to_string(), "assets/ruby".to_string()],
+        ] {
+            assert!(fetch().with_take(bad.clone()).is_err(), "accepted {bad:?}");
+        }
+        // A shared prefix that is not a whole segment covers nothing.
+        assert!(
+            fetch()
+                .with_take(vec!["assets/ruby".into(), "assets/rub".into()])
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn fetched_archives_refuse_a_backslash_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("assets");
+        // The loader reads the second name as the first: one path, two entries.
+        let bytes = zip_bytes(&[
+            ("assets/ruby/lang/en_us.json", b"{}"),
+            (r"assets\ruby\lang\en_us.json", b"x"),
+        ]);
+        let fetch = staged(&bytes, vec!["assets/ruby".into()], &store);
+        let m = manifest("");
+        assert!(matches!(
+            fetch.resolve(&store, &m),
+            Err(FetchError::Archive { .. })
+        ));
     }
 
     #[test]

@@ -3625,13 +3625,30 @@ impl<'a> ModLayer<'a> {
     }
 }
 
-/// A fetched file's view, holding only the asset prefixes its manifest entry takes.
+/// A fetched file's view, holding exactly the files its manifest entry resolved.
 fn fetched_layer(
     id: &str,
     layer: &horizon_mod_package::manifest::FetchLayer,
 ) -> Result<ModLayer<'static>> {
-    let source = crate::packs::Source::Zip(layer.path().to_owned()).open()?;
-    let source = taken(id, source, layer.take());
+    use horizon_assets::resource_source::{Resource, ResourceSource};
+    // The archive's index reads a backslash as `/` and repairs a short directory
+    // count, so selecting by `take` again could mount a file `resolve` never
+    // checked: mount exactly the files it did, from an archive read as strictly
+    // as the mod's own package.
+    let source =
+        ResourceSource::opened_archive(horizon_assets::zip::Zip::open_exact(layer.path())?);
+    let mut files = BTreeMap::new();
+    for name in layer.files() {
+        if !source.contains(name) {
+            return Err(format!(
+                "{}: taken file {name:?} is not in the archive",
+                layer.path().display()
+            )
+            .into());
+        }
+        files.insert(name.clone(), Resource::file(source.clone(), name.clone()));
+    }
+    let source = ResourceSource::indexed(files);
     let data = crate::datapack::DataPack::from_source(id.to_owned(), source.clone());
     Ok(ModLayer {
         assets: crate::packs::Pack::mod_layer(id.to_owned(), crate::packs::Source::Opened(source)),

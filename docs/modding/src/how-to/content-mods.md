@@ -56,9 +56,9 @@ cargo horizon-mod check target/horizon-mod/my_mod.hmod   # the registry's checks
 - `use-jar <path> [--take <prefix>]...` records an original Java jar as an external asset/data source (staging its
   bytes in `<game home>/jars/<sha512>.jar` outside the mod project), optionally layering only the prefixes it takes
   ([Java jars as external assets](#java-jars-as-external-assets)).
-- `use-assets <path> --url <https://…> [--take <prefix>]...` records a hash-pinned remote file as a content
-  mod's external assets (staging its bytes in `<game home>/assets/<sha512>` outside the mod project), taking
-  only the prefixes it names ([Remote assets by hash](#remote-assets-by-hash)).
+- `use-assets <path> --url <https://…> --take <prefix> [--take <prefix>]...` records a hash-pinned
+  remote file as a content mod's external assets (staging its bytes in `<game home>/assets/<sha512>` outside
+  the mod project), taking only the prefixes it names ([Remote assets by hash](#remote-assets-by-hash)).
 
 ## Declare content in code
 

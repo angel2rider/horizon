@@ -543,14 +543,14 @@ fn report(
 pub(crate) fn check_mod(entry: ChildEntry, args: &[String]) -> Result<(), String> {
     let root = Path::new(".");
     let package = Package::read(root)?;
-    let mut files = package.directory_files(root)?;
+    let store = crate::assets::default_asset_store();
+    let mut files = package.directory_files_with_store(root, &store)?;
     // Printed now, before the reference errors, the SDK fetch and `cargo check`
     // below can return early: the warning is already computed, so it is never lost.
     for warning in crate::check::renamed_folder_warnings(files.keys().map(String::as_str)) {
         eprintln!("warning: {warning}");
     }
     let cargo_toml = files.remove("Cargo.toml");
-    let store = crate::assets::default_asset_store();
     let content = horizon_mod_package::Content::read_declaring_with_store(
         root,
         &package.manifest,
