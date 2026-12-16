@@ -168,8 +168,12 @@ impl Game<'_> {
         let body = self.native_bot_tick(player, input)?;
         let result = simulated_move(&body);
         // The tick's own state, as the guest record keeps it for the next call and for the
-        // server's tick: a shift input, and a double jump's flight.
-        let (sneaking, flying) = (body.shift_key_down, body.flying);
+        // server's tick: a shift input, a double jump's flight, and a glide that started or
+        // ended. Events are for a connection's turn, which a fake never takes, so they are
+        // cleared before the body is kept.
+        let (sneaking, flying, fall_flying) = (body.shift_key_down, body.flying, body.fall_flying);
+        let mut body = body;
+        body.events.clear();
         let host = self.lan.as_mut()?;
         host.hub.guests.update(index, |g| {
             g.previous_position = g.position;
@@ -181,6 +185,7 @@ impl Game<'_> {
             g.sprinting = result.sprinting;
             g.sneaking = sneaking;
             g.abilities.flying = flying;
+            g.fall_flying = fall_flying;
             g.input = input_flags(&input);
             g.motion = Some(Box::new(body));
         });
@@ -233,6 +238,15 @@ impl Game<'_> {
         body.flying = g.abilities.flying;
         body.flying_speed = g.abilities.flying_speed;
         body.fall_flying = g.fall_flying;
+        let mainhand = g.inventory.get(g.selected).and_then(Option::as_ref);
+        body.glider = super::glide_wear::gliding_slots(
+            self.res.items(),
+            &g.armor,
+            mainhand,
+            g.offhand.as_ref(),
+        )
+        .next()
+        .is_some();
         Some(body)
     }
 
@@ -439,7 +453,7 @@ mod tests {
         use super::super::native_guest_turn_tests::with_guests;
         use horizon_client::{
             chunk::Chunk,
-            lan::guest::{Guest, SPECTATOR},
+            lan::guest::{CREATIVE, Guest, SPECTATOR},
             motion::PlayerMotion,
         };
         use horizon_core::geometry::Vec3;
@@ -579,6 +593,39 @@ mod tests {
             assert!(
                 after.sneaking && after.motion.as_ref().unwrap().shift_key_down,
                 "the guest keeps the shift input the tick applied"
+            );
+            assert!(
+                after.motion.as_ref().unwrap().events.is_empty(),
+                "a fake's stored body keeps no events for a turn it never takes"
+            );
+            let conn = after.conn;
+            edit_guest(game, conn, |guest| {
+                guest.game_mode = CREATIVE;
+                guest.abilities.flying = false;
+                guest.sneaking = false;
+            });
+            let mut jump = input(0.0, 0.0);
+            jump.jump = true;
+            game.player_apply_move(fake, jump).unwrap();
+            game.player_apply_move(fake, input(0.0, 0.0)).unwrap();
+            game.player_apply_move(fake, jump).unwrap();
+            let after = game
+                .lan
+                .as_ref()
+                .unwrap()
+                .hub
+                .guests
+                .iter()
+                .find(|g| g.uuid == 999)
+                .unwrap();
+            assert!(
+                after.abilities.flying,
+                "a creative double jump toggles the guest's flight"
+            );
+            assert_eq!(
+                after.motion.as_ref().unwrap().flying,
+                after.abilities.flying,
+                "the stored body keeps the flight the toggle set"
             );
             assert!(
                 game.player_apply_move(player, turned).is_none(),
