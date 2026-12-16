@@ -246,17 +246,22 @@ impl Game<'_> {
         nbt: &horizon_core::nbt::Compound,
     ) -> Option<BlockStateId> {
         use horizon_core::nbt::Tag;
-        let (name, properties) = match compound_field(nbt, "Name") {
-            Some(Tag::String(name)) => {
-                (name.to_string_lossy(), string_properties(nbt, "Properties"))
-            }
-            _ => match compound_field(nbt, "id") {
-                Some(Tag::String(name)) => {
-                    (name.to_string_lossy(), string_properties(nbt, "properties"))
-                }
+        let (name, properties) = match horizon_core::nbt::compound_field(nbt, "Name") {
+            Some(Tag::String(name)) => (
+                name.to_string_lossy(),
+                horizon_core::nbt::string_properties(nbt, "Properties"),
+            ),
+            _ => match horizon_core::nbt::compound_field(nbt, "id") {
+                Some(Tag::String(name)) => (
+                    name.to_string_lossy(),
+                    horizon_core::nbt::string_properties(nbt, "properties"),
+                ),
                 _ => return None,
             },
         };
+        // Vanilla reads the name with `Identifier.parse`: a name without a namespace is
+        // `minecraft:`'s.
+        let name = horizon_core::identifier::Identifier::parse(&name).ok()?;
         let properties: Vec<(&str, &str)> = properties
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -264,7 +269,7 @@ impl Game<'_> {
         self.pack
             .assets
             .registry
-            .tolerant_state_id(&name, &properties)
+            .tolerant_state_id(&name.to_string(), &properties)
     }
     /// The default state of `block` (`minecraft:oak_stairs`, or `oak_stairs`):
     /// `Block.defaultBlockState`, the one a block takes when nothing else
@@ -484,32 +489,6 @@ pub(super) fn serialize(state: &BlockState) -> String {
     format!("{}[{}]", state.name, properties.join(","))
 }
 
-/// The `key` field of a compound: `Compound.get(key)`, without the temporary key a
-/// `BTreeMap` lookup would otherwise need.
-fn compound_field<'a>(
-    nbt: &'a horizon_core::nbt::Compound,
-    key: &str,
-) -> Option<&'a horizon_core::nbt::Tag> {
-    nbt.get(&horizon_core::nbt::JavaString::from(key))
-}
-
-/// The string-valued entries of a compound field, lossily decoded: a missing or non-compound
-/// field reads as no entries, and a non-string value is skipped (an invalid value for its
-/// property).
-fn string_properties(nbt: &horizon_core::nbt::Compound, key: &str) -> Vec<(String, String)> {
-    use horizon_core::nbt::Tag;
-    match compound_field(nbt, key) {
-        Some(Tag::Compound(map)) => map
-            .iter()
-            .filter_map(|(k, v)| match v {
-                Tag::String(v) => Some((k.to_string_lossy(), v.to_string_lossy())),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
 /// `Util.makeDescriptionId`: `<kind>.<namespace>.<path>`, `/` in the path as `.`.
 fn description_id(kind: &str, id: &str) -> Option<String> {
     let (namespace, path) = id.split_once(':')?;
@@ -587,6 +566,17 @@ mod tests {
             modern.insert("id".into(), Tag::String("minecraft:oak_stairs".into()));
             modern.insert("properties".into(), Tag::Compound(properties));
             assert_eq!(game.block_state_from_nbt(&modern), Some(stair));
+            // A name without a namespace is `minecraft:`'s, as `Identifier.parse` reads it.
+            let (unnamespaced, _) =
+                parse_snbt("{Name: \"oak_stairs\", Properties: {facing: \"east\"}}").unwrap();
+            let Tag::Compound(unnamespaced) = unnamespaced else {
+                panic!("expected a compound")
+            };
+            assert_eq!(
+                game.block_state_from_nbt(&unnamespaced),
+                Some(stair),
+                "an unnamespaced Name reads as minecraft:'s"
+            );
             // Tolerant: an unknown property is ignored and an invalid value keeps its default.
             let (tolerant, _) = parse_snbt(
                 "{Name: \"minecraft:oak_stairs\", Properties: {facing: \"sideways\", nope: \"1\"}}",

@@ -514,7 +514,9 @@ impl Game<'_> {
         if dim == self.dim {
             Some((self.border.damage_per_block, self.border.safe_zone))
         } else {
-            self.levels.parked_border(dim).map(|b| (b.damage_per_block, b.safe_zone))
+            self.levels
+                .parked_border(dim)
+                .map(|b| (b.damage_per_block, b.safe_zone))
         }
     }
     /// `getWarningBlocks` / `getWarningTime`: how near the border, in blocks, and how soon a
@@ -525,7 +527,9 @@ impl Game<'_> {
         if dim == self.dim {
             Some((self.border.warning_distance, self.border.warning_time))
         } else {
-            self.levels.parked_border(dim).map(|b| (b.warning_distance, b.warning_time))
+            self.levels
+                .parked_border(dim)
+                .map(|b| (b.warning_distance, b.warning_time))
         }
     }
     /// The world a handle names now, or None for a stale or foreign one.
@@ -622,7 +626,7 @@ impl Game<'_> {
             cursor, full, changes,
         ))
     }
-    /// Whether this chunk is loaded; false on a client or for a stale handle.
+    /// Whether this chunk is loaded (on a server or a client); false for a stale handle.
     pub(super) fn chunk_loaded(&self, chunk: ChunkRef) -> bool {
         self.chunk(chunk.level(), chunk.pos()).is_some()
     }
