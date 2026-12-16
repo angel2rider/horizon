@@ -1874,16 +1874,25 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
             "{}.lock",
             partial.file_name().unwrap_or_default().to_string_lossy()
         ));
-        let _ = fs::remove_dir_all(&partial);
-        let _ = fs::remove_file(&lock);
+        if let Some(parent) = to.parent() {
+            if fs::create_dir_all(parent).is_err() {
+                return None;
+            }
+        }
         // Held for the copy's lifetime, so a sweep tells this copy from a killed one by its
-        // lock, not by its pid (which another process may reuse).
-        let held = fs::File::create(&lock)
-            .and_then(|file| {
-                file.lock()?;
-                Ok(file)
-            })
-            .ok();
+        // lock, not by its pid (which another process may reuse). Skip the copy if the lock
+        // cannot be taken rather than proceeding unlocked.
+        let Ok(held) = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(false)
+            .open(&lock)
+        else {
+            return None;
+        };
+        if held.try_lock().is_err() {
+            return None;
+        }
         // Removed however this copy ends, a panic included: a failed copy never stays behind.
         struct RemoveOnDrop {
             partial: PathBuf,
@@ -1892,17 +1901,26 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
         }
         impl Drop for RemoveOnDrop {
             fn drop(&mut self) {
-                // Closed first: Windows refuses to remove a file still open.
-                self.held.take();
                 let _ = fs::remove_dir_all(&self.partial);
-                let _ = fs::remove_file(&self.lock);
+                #[cfg(unix)]
+                {
+                    let _ = fs::remove_file(&self.lock);
+                    self.held.take();
+                }
+                #[cfg(not(unix))]
+                {
+                    // Closed first: Windows refuses to remove a file still open.
+                    self.held.take();
+                    let _ = fs::remove_file(&self.lock);
+                }
             }
         }
         let _staged = RemoveOnDrop {
             partial: partial.clone(),
             lock,
-            held,
+            held: Some(held),
         };
+        let _ = fs::remove_dir_all(&partial);
         // Without the data file: it names its own root, so the copy could not use it.
         let data_file = from.join(prepared_files::FILE_NAME);
         let copied = copy_dir_except(&from, &partial, Some(&data_file)).and_then(|_| {
@@ -1922,35 +1940,62 @@ fn reuse_prepared(versions: &Path, tag: &str) -> Option<String> {
 }
 
 /// Removes the staging folders a killed copy of `version`'s resources left beside it
-/// (`.<version>.partial-<pid>-<n>`), whose process is gone. Returns whether a copy of a running
-/// process is there, which this start leaves alone.
+/// (`.<version>.partial-<pid>-<n>` and any orphaned `.lock` files), whose copy is gone. Returns
+/// whether a copy of a running process is there, which this start leaves alone.
 fn sweep_copy_partials(parent: &Path, version: &str, alive: impl Fn(u32) -> bool) -> bool {
     let prefix = format!(".{version}.partial-");
-    let mut running = false;
+    let mut partials = std::collections::BTreeSet::new();
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(rest) = name.strip_prefix(&prefix).map(str::to_owned) else {
-            continue;
-        };
-        if rest.ends_with(".lock") {
+        if !name.starts_with(&prefix) {
             continue;
         }
+        let stem = name.strip_suffix(".lock").unwrap_or(&name);
+        partials.insert(stem.to_owned());
+    }
+    let mut running = false;
+    for name in partials {
+        let rest = &name[prefix.len()..];
+        let partial = parent.join(&name);
+        let lock = parent.join(format!("{name}.lock"));
         // A copy holds its lock file while it runs; a killed copy's is free. One from an older
         // launcher has none, and its pid is all there is to go on.
-        let lock = entry.path().with_file_name(format!("{name}.lock"));
-        let copying = match fs::File::open(&lock) {
-            Ok(file) => file.try_lock().is_err(),
-            Err(_) => rest
-                .split('-')
-                .next()
-                .and_then(|pid| pid.parse::<u32>().ok())
-                .is_some_and(&alive),
-        };
-        if copying {
-            running = true;
-        } else {
-            let _ = fs::remove_dir_all(entry.path());
-            let _ = fs::remove_file(&lock);
+        match fs::File::open(&lock) {
+            Ok(file) => {
+                if file.try_lock().is_err() {
+                    running = true;
+                    continue;
+                }
+                // Keep the lock held while removing the staging folder so a new copy with a
+                // recycled pid and counter cannot recreate it in the gap.
+                let _ = fs::remove_dir_all(&partial);
+                #[cfg(unix)]
+                {
+                    let _ = fs::remove_file(&lock);
+                    drop(file);
+                }
+                #[cfg(not(unix))]
+                {
+                    // Closed first: Windows refuses to remove a file still open.
+                    drop(file);
+                    let _ = fs::remove_file(&lock);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let copying = rest
+                    .split('-')
+                    .next()
+                    .and_then(|pid| pid.parse::<u32>().ok())
+                    .is_some_and(&alive);
+                if copying {
+                    running = true;
+                } else {
+                    let _ = fs::remove_dir_all(&partial);
+                }
+            }
+            Err(_) => {
+                running = true;
+            }
         }
     }
     running
@@ -8922,6 +8967,70 @@ pub fn {f}("
         assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
         assert!(!running.exists());
         assert!(!lock_of(&running).exists());
+        // An orphaned lock whose staging folder was never created is swept once unlocked, and
+        // treated as a live copy while held.
+        let orphan_lock = parent.join(format!(".26.3.partial-{}-2.lock", std::process::id()));
+        let held_orphan = fs::File::create(&orphan_lock).unwrap();
+        held_orphan.try_lock().unwrap();
+        assert!(sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(orphan_lock.exists());
+        drop(held_orphan);
+        assert!(!sweep_copy_partials(&parent, "26.3", process_alive));
+        assert!(!orphan_lock.exists());
+        let _ = fs::remove_dir_all(&versions);
+    }
+
+    #[test]
+    fn reuse_prepared_creates_missing_parent_before_locking() {
+        let versions = std::env::temp_dir().join(format!(
+            "horizon-launcher-missing-parent-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&versions);
+        let write = |tag: &str, path: &str, text: &str| {
+            let path = versions.join(tag).join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        let lock = serde_json::json!({
+            "minecraft": {"version": "26.3", "client_sha1": "c", "server_sha1": "s"}
+        });
+        let oracle = "mods/horizon/src/test/java/dev/horizonlab/parity/VanillaHeightmapOracle.java";
+        for tag in ["v1", "fresh"] {
+            write(tag, COMPLETE, "");
+            write(tag, "research-lock.json", &lock.to_string());
+            write(tag, oracle, "heightmap");
+        }
+        write(
+            "v1",
+            &format!(".local/horizon-client/26.3/{RESOURCES_MANIFEST}"),
+            r#"{"schema": 7}"#,
+        );
+        write(
+            "v1",
+            ".local/horizon-client/26.3/worldgen/biomes.json",
+            "{}",
+        );
+        // Fresh target has no `.local/horizon-client` parent yet.
+        let parent = versions.join("fresh/.local/horizon-client");
+        assert!(!parent.exists());
+        assert_eq!(reuse_prepared(&versions, "fresh"), Some("v1".into()));
+        assert!(resources_at(&versions.join("fresh"))
+            .join("worldgen/biomes.json")
+            .is_file());
+        let left: Vec<_> = fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        assert_eq!(left, ["26.3"]);
+        // When the parent cannot be created (blocked by a file), the copy is skipped rather than
+        // proceeding unlocked.
+        write("blocked", COMPLETE, "");
+        write("blocked", "research-lock.json", &lock.to_string());
+        write("blocked", oracle, "heightmap");
+        write("blocked", ".local", "not a dir");
+        assert_eq!(reuse_prepared(&versions, "blocked"), None);
         let _ = fs::remove_dir_all(&versions);
     }
 
