@@ -11,13 +11,16 @@ pub trait Hooks {
     /// `PlayerShieldDisableEvent` is the counterpart, but it also exposes the
     /// damager, which this hook does not. Both shield-disable hooks run if
     /// registered. Server-side.
+    ///
+    /// This is a separate hook, not version 2 of `player_shield_disable`:
+    /// changing that hook's signature would break mods built against its
+    /// no-argument contract, so it stays as it was and this one adds the
+    /// writable window beside it.
     #[hook(
         side = "server",
         contract = "cancel",
         out = "cancel",
-        neoforge = "none (NeoForge has no such event)",
-        version = 2,
-        cancellable = true
+        neoforge = "none (NeoForge has no such event)"
     )]
     fn player_shield_disable_v2();
 }
