@@ -469,7 +469,9 @@ commit (#19271): it builds `packaging/server/Dockerfile` natively on GitHub `ubu
 `ubuntu-22.04-arm` (`linux/arm64`), with no QEMU, and pushes `ghcr.io/horizon-rust/horizon-server` tagged
 `nightly-<date>-<short>` (the version the checksums are signed for), with `nightly` and `latest` moved to the same
 multi-arch manifest. The build jobs hold no registry token; only the job that loads the image tars and pushes them
-holds `packages: write`. The image still holds none of Minecraft's files.
+holds `packages: write`. An owner makes the GHCR package public once after its first push (package settings,
+Change visibility): GHCR creates new packages private, and the hosting docs' anonymous pull needs it public.
+The image still holds none of Minecraft's files.
 
 **The smoke test** (`smoke-test.json`, which `publish` checks before it publishes anything) is the `smoke` job's, after
 the builds: the Linux archive draws a new world offscreen for 1500 frames (about 12 s on a GPU; 300 frames end before

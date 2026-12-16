@@ -85,27 +85,32 @@ jobs:
           primary=''
           moving=''
           ref="$SHA"
-          case "$EVENT_NAME" in
-            workflow_call)
-              publish="$CALL_PUBLISH"
-              primary="$CALL_PRIMARY_TAG"
-              moving="$CALL_MOVING_TAGS"
-              ref="$CALL_REF"
-              ;;
-            workflow_dispatch)
-              publish="$DISPATCH_PUBLISH"
-              primary="$DISPATCH_TAG"
-              ;;
-            push)
-              publish=true
-              primary="$REF_NAME"
-              moving='latest'
-              ;;
-            *)
-              echo "::error::server docker image does not run on $EVENT_NAME"
-              exit 1
-              ;;
-          esac
+          # A reusable workflow inherits its caller's event name, so a Nightly's call
+          # arrives as the Nightly's own event (schedule, workflow_dispatch, ...), not as
+          # workflow_call: read the call's inputs first, and only a direct event falls
+          # back to its own.
+          if [[ -n "${CALL_REF:-}${CALL_PRIMARY_TAG:-}" ]]; then
+            publish="$CALL_PUBLISH"
+            primary="$CALL_PRIMARY_TAG"
+            moving="$CALL_MOVING_TAGS"
+            ref="$CALL_REF"
+          else
+            case "$EVENT_NAME" in
+              workflow_dispatch)
+                publish="$DISPATCH_PUBLISH"
+                primary="$DISPATCH_TAG"
+                ;;
+              push)
+                publish=true
+                primary="$REF_NAME"
+                moving='latest'
+                ;;
+              *)
+                echo "::error::server docker image does not run on $EVENT_NAME"
+                exit 1
+                ;;
+            esac
+          fi
           if [[ -z "$primary" ]]; then
             primary="sha-${SHA:0:7}"
           fi
@@ -113,6 +118,11 @@ jobs:
           [[ -n "$ref" ]] || { echo "::error::no commit to build"; exit 1; }
           tag_ok() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$ ]]; }
           tag_ok "$primary" || { echo "::error::bad image tag '$primary'"; exit 1; }
+          # Each per-architecture image adds a suffix, so the primary tag must leave room
+          # for it (moving aliases get none and keep the full 128).
+          for arch in amd64 arm64; do
+            tag_ok "$primary-$arch" || { echo "::error::bad image tag '$primary-$arch'"; exit 1; }
+          done
           if [[ -n "$moving" ]]; then
             IFS=',' read -r -a moving_tags <<< "$moving"
             for tag in "${moving_tags[@]}"; do

@@ -5,7 +5,11 @@ these tests pin its triggers, runners, permissions and the nightly-build call, n
 `tests/test_ci_pinned_actions.py` and `tests/test_ci_call_permissions.py` cover the pinning and the caller
 grant in general.
 """
+import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -14,6 +18,11 @@ sys.path.insert(0, str(ROOT / "tools/ci/vendor/pyyaml-6.0.3.zip"))
 import yaml
 
 IMAGE = "ghcr.io/horizon-rust/horizon-server"
+
+BASH = shutil.which("bash")
+POSIX_BASH = BASH is not None and not (
+    os.name == "nt" and os.path.basename(os.path.dirname(os.path.normcase(BASH))).lower() in
+    ("system32", "windowsapps"))
 
 
 def load(name):
@@ -65,6 +74,45 @@ class DockerServerWorkflowTests(unittest.TestCase):
         self.assertEqual(self.jobs["publish"]["permissions"], {"packages": "write"})
         self.assertEqual(self.jobs["publish"]["needs"], ["plan", "build"])
         self.assertNotIn("checkout", "\n".join(str(step.get("uses", "")) for step in self.jobs["publish"]["steps"]))
+
+    def plan(self, ok=True, **env):
+        step = next(step for step in self.jobs["plan"]["steps"] if step.get("id") == "plan")
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "output"
+            defaults = dict(EVENT_NAME="", SHA="d" * 40, REF_NAME="", CALL_REF="", CALL_PRIMARY_TAG="",
+                            CALL_MOVING_TAGS="", CALL_PUBLISH="", DISPATCH_PUBLISH="", DISPATCH_TAG="",
+                            GITHUB_OUTPUT=str(out), GITHUB_STEP_SUMMARY=str(Path(folder) / "summary"))
+            full = {**os.environ, **defaults, **env}
+            result = subprocess.run([BASH, "-e", "-c", step["run"]], env=full, text=True, capture_output=True)
+            self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+            if not ok:
+                return result.stdout + result.stderr
+            return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+    @unittest.skipUnless(POSIX_BASH, "the plan step is bash")
+    def test_a_called_run_reads_the_call_inputs_whatever_its_caller_event(self):
+        # A reusable workflow inherits its caller's event name, so a Nightly's call can
+        # arrive as workflow_dispatch and must still publish the picked commit and tags.
+        self.assertEqual(
+            self.plan(EVENT_NAME="workflow_dispatch", CALL_REF="a" * 40,
+                      CALL_PRIMARY_TAG="nightly-2026-11-12-b1c2d3e", CALL_MOVING_TAGS="nightly,latest",
+                      CALL_PUBLISH="true", DISPATCH_PUBLISH="false"),
+            {"publish": "true", "ref": "a" * 40, "primary_tag": "nightly-2026-11-12-b1c2d3e",
+             "moving_tags": "nightly,latest"})
+        # A direct dispatch keeps its own default: build only, no moving tags.
+        self.assertEqual(
+            self.plan(EVENT_NAME="workflow_dispatch", DISPATCH_PUBLISH="false"),
+            {"publish": "false", "ref": "d" * 40, "primary_tag": "sha-ddddddd", "moving_tags": ""})
+
+    @unittest.skipUnless(POSIX_BASH, "the plan step is bash")
+    def test_the_primary_tag_leaves_room_for_the_architecture_suffix(self):
+        # 123 characters pass alone but make a 129-character per-architecture tag.
+        error = self.plan(ok=False, EVENT_NAME="workflow_dispatch", DISPATCH_PUBLISH="true",
+                         DISPATCH_TAG="a" * 123)
+        self.assertIn("bad image tag", error)
+        self.assertEqual(
+            self.plan(EVENT_NAME="workflow_dispatch", DISPATCH_PUBLISH="true", DISPATCH_TAG="a" * 122)
+            ["primary_tag"], "a" * 122)
 
     def test_the_nightly_call_publishes_the_signed_version_after_publish(self):
         nightly = load("nightly-build.yml")

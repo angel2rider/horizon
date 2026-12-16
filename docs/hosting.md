@@ -923,8 +923,9 @@ then Fetch latest, and "Horizon" is in the list of applications for a new instan
 ## 9. Docker
 
 The image is published to GHCR as `ghcr.io/horizon-rust/horizon-server`, built from the same commit as a
-Nightly for `linux/amd64` and `linux/arm64`. It holds none of Minecraft's files; you mount the folder you
-prepared (step 2) read-only.
+Nightly for `linux/amd64` and `linux/arm64`. The package is public, so the pull below needs no credentials
+(GHCR creates a new package private: an owner changes its visibility once under its settings after the first
+push). It holds none of Minecraft's files; you mount the folder you prepared (step 2) read-only.
 
 ```sh
 docker pull ghcr.io/horizon-rust/horizon-server:nightly
@@ -936,8 +937,9 @@ docker run -d --name horizon -p 25565:25565 --stop-timeout 180 \
   ghcr.io/horizon-rust/horizon-server:nightly
 ```
 
-Tags: `nightly` and `latest` move to the newest published Nightly. Pin a server to one exact build with its
-`nightly-<date>-<short>` tag (the version the Nightly's signed checksums name), for example
+Tags: `nightly` always names the newest published Nightly, and `latest` follows it, except that a stable
+`v*` release also moves `latest` to that release until the next Nightly moves it back. Pin a server to one
+exact build with its `nightly-<date>-<short>` tag (the version the Nightly's signed checksums name), for example
 `ghcr.io/horizon-rust/horizon-server:nightly-2026-12-15-a1b2c3d`. The per-architecture images are the same
 tag with `-amd64` or `-arm64` added, if a tool of yours wants one directly.
 
