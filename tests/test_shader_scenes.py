@@ -6,6 +6,7 @@ import unittest
 import zlib
 from pathlib import Path
 
+from tools import lab
 from tools.shader_scenes import compare, scenes
 
 
@@ -100,8 +101,8 @@ class ResourcesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             install = Path(temp).resolve()
             (install / "research-lock.json").write_text(
-                json.dumps({"minecraft": {"version": "26.3"}}))
-            prepared = install / ".local" / "horizon-client" / "26.3"
+                json.dumps({"minecraft": {"version": lab.VERSION}}))
+            prepared = install / ".local" / "horizon-client" / lab.VERSION
             prepared.mkdir(parents=True)
             (prepared / "horizon-resources.json").write_text("{}")
             self.assertEqual(scenes.prepared_resources(install / "horizon-client"), prepared)
@@ -111,7 +112,7 @@ class ResourcesTests(unittest.TestCase):
     def test_falls_back_to_the_only_prepared_version(self):
         with tempfile.TemporaryDirectory() as temp:
             install = Path(temp).resolve()
-            prepared = install / ".local" / "horizon-client" / "26.3"
+            prepared = install / ".local" / "horizon-client" / lab.VERSION
             prepared.mkdir(parents=True)
             (prepared / "horizon-resources.json").write_text("{}")
             self.assertEqual(scenes.prepared_resources(install / "horizon-client"), prepared)
