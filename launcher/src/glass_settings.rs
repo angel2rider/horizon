@@ -64,6 +64,7 @@ const INDEX: [&[&str]; 10] = [
         "Arguments",
         "Update mods automatically",
         "Memory",
+        "Graphics API",
     ],
     &["Proxy"],
     &["Storage", "Disk space", "Cache"],
