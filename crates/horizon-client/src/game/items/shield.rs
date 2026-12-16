@@ -346,9 +346,10 @@ impl Game<'_> {
             {
                 self.native_player_shield_disable_v2(player, &name, &mut ticks, &mut cancel);
             }
-            // Both cooldown stores hold a signed count, so the window a
-            // listener wrote is one representable duration.
-            let ticks = ticks.min(i32::MAX as u32);
+            // Both cooldown stores hold a signed count, and `Cooldowns::add`
+            // stores `tick_count + ticks`, so clamp to the largest duration
+            // that will not wrap past `i32::MAX`.
+            let ticks = ticks.min(self.cooldowns.max_duration() as u32);
             let used = self
                 .using
                 .and_then(|(slot, _)| self.stack_in(slot))
@@ -524,6 +525,7 @@ mod durability_tests {
                     knockback: false,
                     canceled: false,
                     dealt: 0.0,
+                    shoulders_to_remove: false,
                 },
                 (None, false),
                 HurtSource {
@@ -545,7 +547,11 @@ mod durability_tests {
             assert!(cooldown > 0, "vanilla ticks with no listener: {cooldown}");
         });
 
-        for (action, expected) in [(1u8, 3u32), (2u8, 0u32), (3u8, i32::MAX as u32)] {
+        for (action, advance_ticks, expected) in [
+            (1u8, false, 3u32),
+            (2u8, false, 0u32),
+            (3u8, true, (i32::MAX - 1) as u32),
+        ] {
             let heard = Arc::new(Mutex::new(Vec::new()));
             let mods: mod_api::Mods = vec![ModEntry::new(
                 "probe",
@@ -554,9 +560,20 @@ mod durability_tests {
             .into();
             mod_platform::testing::with_mods(mods, || {
                 super::super::native_entity_refs::tests::with_game(|game| {
+                    if advance_ticks {
+                        game.cooldowns.tick();
+                    }
                     let (stopped, cooldown) = blocked(game);
                     assert!(stopped, "the raised item still stops being used");
                     assert_eq!(cooldown, expected);
+                    if advance_ticks {
+                        assert!(game.cooldowns.is_on_cooldown("minecraft:shield"));
+                        game.cooldowns.tick();
+                        assert!(
+                            game.cooldowns.is_on_cooldown("minecraft:shield"),
+                            "clamped max cooldown must not wrap and expire on the next tick"
+                        );
+                    }
                 });
             });
             let heard = heard.lock().unwrap();
