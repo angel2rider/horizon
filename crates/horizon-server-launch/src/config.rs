@@ -2241,7 +2241,8 @@ words_file = \"../a.txt\"
         // supervisor keeps the section rather than refusing the file as unknown.
         assert!(!Config::default().client.allow_fullbright);
         assert!(!TEMPLATE.lines().any(|l| l.trim() == "[client]"));
-        let on = Config::parse(&format!("{TEMPLATE}\n[client]\nallow_fullbright = true\n")).unwrap();
+        let on =
+            Config::parse(&format!("{TEMPLATE}\n[client]\nallow_fullbright = true\n")).unwrap();
         assert!(on.client.allow_fullbright);
         // Kept when the file is written again, and left out while off.
         assert_eq!(Config::parse(&render(&on)).unwrap(), on);
