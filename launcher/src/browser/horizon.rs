@@ -1105,9 +1105,12 @@ pub fn install_pinned(
     // Installed as a dependency in the same publication that adds the entry: a separate save
     // could fail after the file and enabled setting were already committed.
     let entry = install_version_with_jars(
-        (&l.index, &l.files),
-        p,
-        v,
+        Install {
+            index: &l.index,
+            files: &l.files,
+            project: p,
+            version: v,
+        },
         home,
         guard,
         progress,
@@ -1378,9 +1381,12 @@ fn install_version_guarded(
     progress: &dyn Fn(&str, f32),
 ) -> Result<installed::Entry, String> {
     install_version_with_jars(
-        (index, files),
-        p,
-        v,
+        Install {
+            index,
+            files,
+            project: p,
+            version: v,
+        },
         home,
         guard,
         progress,
@@ -1423,10 +1429,16 @@ fn ensure_mod_jars(
     })
 }
 
+/// What [`install_version_with_jars`] installs.
+struct Install<'a> {
+    index: &'a Index,
+    files: &'a Files,
+    project: &'a index::Project,
+    version: &'a index::Version,
+}
+
 fn install_version_with_jars(
-    (index, files): (&Index, &Files),
-    p: &index::Project,
-    v: &index::Version,
+    install: Install<'_>,
     home: &Path,
     guard: impl FnOnce(&Path) -> Result<Option<bool>, String>,
     progress: &dyn Fn(&str, f32),
@@ -1436,6 +1448,12 @@ fn install_version_with_jars(
     ) -> Result<(), crate::jars::PrepareError>,
     dependency: bool,
 ) -> Result<installed::Entry, String> {
+    let Install {
+        index,
+        files,
+        project: p,
+        version: v,
+    } = install;
     let _lock = crate::browser::lock_home(home).map_err(|e| e.to_string())?;
     let project =
         project_of(index, p).ok_or_else(|| format!("{} can't be installed here.", p.name))?;

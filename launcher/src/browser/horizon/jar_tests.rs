@@ -72,9 +72,12 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
 
     // 1. Fresh install fetches listed jar before saving the entry.
     let entry = install_version_with_jars(
-        (&index, &Files::LOCAL),
-        p,
-        v1_ref,
+        Install {
+            index: &index,
+            files: &Files::LOCAL,
+            project: p,
+            version: v1_ref,
+        },
         &home,
         |_| Ok(Some(true)),
         &|_, _| {},
@@ -104,9 +107,12 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
     // 2. Same-version shortcut fetches missing cached jar and aborts clearly on failure.
     fs::remove_file(&jar_v1_path).unwrap();
     let err = install_version_with_jars(
-        (&index, &Files::LOCAL),
-        p,
-        v1_ref,
+        Install {
+            index: &index,
+            files: &Files::LOCAL,
+            project: p,
+            version: v1_ref,
+        },
         &home,
         |_| Ok(Some(true)),
         &|_, _| {},
@@ -127,9 +133,12 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
     assert!(err.contains(&jar_v1_path.display().to_string()), "{err}");
 
     install_version_with_jars(
-        (&index, &Files::LOCAL),
-        p,
-        v1_ref,
+        Install {
+            index: &index,
+            files: &Files::LOCAL,
+            project: p,
+            version: v1_ref,
+        },
         &home,
         |_| Ok(Some(true)),
         &|_, _| {},
@@ -156,9 +165,12 @@ fn registry_install_and_update_fetch_listed_jars_and_leave_old_entry_untouched_o
     // 3. Failed jar fetch during update aborts with jar + cache path and leaves v1 untouched.
     let jar_v2_path = jar_v2.cache_path(&home.join("jars"));
     let err = install_version_with_jars(
-        (&index, &Files::LOCAL),
-        p,
-        v2_ref,
+        Install {
+            index: &index,
+            files: &Files::LOCAL,
+            project: p,
+            version: v2_ref,
+        },
         &home,
         |_| Ok(Some(true)),
         &|_, _| {},
