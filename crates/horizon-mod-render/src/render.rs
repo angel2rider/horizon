@@ -167,6 +167,9 @@ pub struct WorldClouds<'a, 'p> {
     pub pass: &'a mut wgpu::RenderPass<'p>,
     /// The pass colour attachment's format: a pipeline drawn into `pass` must match it.
     pub color_format: wgpu::TextureFormat,
+    /// Whether the pass colour holds linear light (`[frame] blend = "linear"` on a float
+    /// frame) rather than vanilla's gamma. Encode the colour you write to match.
+    pub linear_light: bool,
     /// The pass attachments' size in pixels (smaller than the window when the world draws
     /// at a lower resolution).
     pub size: [u32; 2],
@@ -549,6 +552,7 @@ pub fn install() {
                 queue: v.queue,
                 pass: &mut *v.pass,
                 color_format: v.color_format,
+                linear_light: v.linear_light,
                 size: v.size,
                 view_proj: v.view_proj,
                 jittered: v.jittered,

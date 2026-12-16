@@ -103,6 +103,9 @@ pub struct WorldClouds<'a, 'p> {
     /// weather. Draw into it; the renderer restores its state after the call.
     pub pass: &'a mut wgpu::RenderPass<'p>,
     pub color_format: wgpu::TextureFormat,
+    /// Whether the pass colour holds linear light (`[frame] blend = "linear"` on a float
+    /// frame) rather than vanilla's gamma: encode what you write to match.
+    pub linear_light: bool,
     /// The pass attachments' size in pixels (smaller than the window when the world draws
     /// at a lower resolution).
     pub size: [u32; 2],

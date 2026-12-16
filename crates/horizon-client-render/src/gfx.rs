@@ -11783,10 +11783,17 @@ impl Renderer {
             - native_solid_quads
             - native_cutout_quads
             - native_cutout_mipped_quads;
+        let pack_draws_clouds = pack_post
+            && self
+                .pack_post
+                .as_ref()
+                .and_then(|p| p.1.as_ref())
+                .is_some_and(|p| p.has_clouds());
         // A native mod replacing the clouds (`world_clouds`) draws them itself in the classic
         // pass below, so the vanilla mesh is not prepared or uploaded for it. Under the OIT
-        // composite the hook is not called and the vanilla clouds stay.
-        let mod_clouds = native_render::world_clouds_hooked() && !oit_on;
+        // composite the hook is not called and the vanilla clouds stay, and a shader pack's
+        // cloud program still draws the vanilla mesh.
+        let mod_clouds = native_render::world_clouds_hooked() && !oit_on && !pack_draws_clouds;
         let native_clouds = self.executor.is_none_or(|c| !c.hides_clouds) && !mod_clouds;
         let (cloud_quads, cloud_offset, cloud_alpha) = if let Some(input) =
             frame.clouds.as_ref().filter(|_| native_clouds)
@@ -12781,12 +12788,6 @@ impl Renderer {
                 .as_ref()
                 .and_then(|p| p.1.as_ref())
                 .is_some_and(|p| p.has_water());
-        let pack_draws_clouds = pack_post
-            && self
-                .pack_post
-                .as_ref()
-                .and_then(|p| p.1.as_ref())
-                .is_some_and(|p| p.has_clouds());
         let pack_draws_outline = pack_post
             && self
                 .pack_post
@@ -14666,6 +14667,12 @@ impl Renderer {
                 // clouds would, on the pass's own colour and reversed-depth attachments.
                 if let Some(input) = frame.clouds.as_ref() {
                     pass.stage(self.own_timing.as_mut(), "clouds");
+                    // The pass attachments' size: smaller than the window when the world
+                    // draws at a lower resolution.
+                    let pass_size = match &scaled {
+                        Some(_) => self.world_post.size().unwrap_or(size),
+                        None => size,
+                    };
                     let look = pack_uniforms::world_look(
                         frame,
                         (self.pack_post.as_ref())
@@ -14681,10 +14688,8 @@ impl Renderer {
                         queue: &self.queue,
                         pass: &mut pass,
                         color_format: self.output.frame.format,
-                        size: match &scaled {
-                            Some(_) => self.world_post.size().unwrap_or(size),
-                            None => size,
-                        },
+                        linear_light: self.output.frame.linear_light,
+                        size: pass_size,
                         view_proj,
                         jittered,
                         camera: frame.camera,
@@ -14697,6 +14702,10 @@ impl Renderer {
                     pass.set_bind_group(0, &self.group, &[]);
                     pack_frame(&mut pass);
                     pass.set_index_buffer(self.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    // A mod can leave its own viewport or scissor set: put the pass's full
+                    // ones back for the draws after it.
+                    pass.set_viewport(0.0, 0.0, pass_size[0] as f32, pass_size[1] as f32, 0.0, 1.0);
+                    pass.set_scissor_rect(0, 0, pass_size[0], pass_size[1]);
                 }
             } else if clouds_in_view && !pack_draws_clouds && !oit_on {
                 pass.stage(self.own_timing.as_mut(), "clouds");
