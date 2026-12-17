@@ -74,9 +74,10 @@ impl Config {
         toml::from_str(&text).map_err(|e| format!("gateway: {}: {e}", path.display()))
     }
 
-    /// The allowlist as the address dialed for each name, resolved once at startup so a later DNS
-    /// change cannot move a connection somewhere the owner did not configure.
-    pub fn routes(&self) -> Result<BTreeMap<String, SocketAddr>, String> {
+    /// The allowlist as the addresses dialed for each name, resolved once at startup so a later
+    /// DNS change cannot move a connection somewhere the owner did not configure. Every address
+    /// is tried in turn, so a server with both IPv6 and IPv4 records still connects.
+    pub fn routes(&self) -> Result<BTreeMap<String, Vec<SocketAddr>>, String> {
         if self.servers.is_empty() {
             return Err(format!(
                 "gateway: {} lists no servers; add a [[servers]] name and address",
@@ -99,15 +100,18 @@ impl Config {
             if routes.contains_key(name) {
                 return Err(format!("gateway: server name {name:?} is listed twice"));
             }
-            let address = destination
+            let addresses: Vec<SocketAddr> = destination
                 .address
                 .to_socket_addrs()
                 .map_err(|e| format!("gateway: {}: {e}", destination.address))?
-                .next()
-                .ok_or_else(|| {
-                    format!("gateway: {} resolves to no address", destination.address)
-                })?;
-            routes.insert(name.to_owned(), address);
+                .collect();
+            if addresses.is_empty() {
+                return Err(format!(
+                    "gateway: {} resolves to no address",
+                    destination.address
+                ));
+            }
+            routes.insert(name.to_owned(), addresses);
         }
         Ok(routes)
     }
@@ -131,7 +135,7 @@ pub fn command(dir: &Path, args: &[String]) -> Result<(), String> {
 }
 
 /// Accepts browser connections on `listen` until the process ends.
-pub fn serve(listen: SocketAddr, routes: BTreeMap<String, SocketAddr>) -> Result<(), String> {
+pub fn serve(listen: SocketAddr, routes: BTreeMap<String, Vec<SocketAddr>>) -> Result<(), String> {
     let listener = TcpListener::bind(listen)
         .map_err(|e| format!("gateway: cannot listen on {listen}: {e}"))?;
     let local = listener.local_addr().map_err(|e| e.to_string())?;
@@ -140,19 +144,50 @@ pub fn serve(listen: SocketAddr, routes: BTreeMap<String, SocketAddr>) -> Result
         "Browser gateway on ws://{local}/<server> for: {}",
         names.join(", ")
     );
+    let mut accept_backoff = Duration::from_millis(50);
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
+                accept_backoff = Duration::from_millis(50);
                 let routes = routes.clone();
                 std::thread::spawn(move || handle(stream, &routes));
             }
-            Err(e) => eprintln!("gateway: accept failed: {e}"),
+            Err(e) => {
+                // A persistent accept error (EMFILE, for example) must not turn
+                // the loop into a tight stderr-flooding spin.
+                eprintln!("gateway: accept failed: {e}");
+                std::thread::sleep(accept_backoff);
+                accept_backoff = (accept_backoff * 2).min(Duration::from_secs(1));
+            }
         }
     }
     Ok(())
 }
 
-fn handle(mut client: TcpStream, routes: &BTreeMap<String, SocketAddr>) {
+/// The configured name a request path asks for; a query string is not part of the name.
+fn route_name(path: &str) -> &str {
+    path.trim_start_matches('/')
+        .split('?')
+        .next()
+        .unwrap_or_default()
+}
+
+/// Connects to the first resolved address that accepts; later addresses cover
+/// a host whose first record is unreachable.
+fn connect_any(addresses: &[SocketAddr]) -> io::Result<TcpStream> {
+    let mut last = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(address, CONNECT_TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "no addresses to connect to")
+    }))
+}
+
+fn handle(mut client: TcpStream, routes: &BTreeMap<String, Vec<SocketAddr>>) {
     let _ = client.set_read_timeout(Some(HANDSHAKE_TIMEOUT));
     let request = match read_request(&mut client) {
         Ok(Some(request)) => request,
@@ -162,8 +197,8 @@ fn handle(mut client: TcpStream, routes: &BTreeMap<String, SocketAddr>) {
             return;
         }
     };
-    let name = request.path.trim_start_matches('/');
-    let Some(&target) = routes.get(name) else {
+    let name = route_name(&request.path);
+    let Some(targets) = routes.get(name) else {
         let allowed: Vec<&str> = routes.keys().map(String::as_str).collect();
         let body = if allowed.is_empty() {
             format!("no server named {name:?} is allowed by this gateway")
@@ -176,7 +211,7 @@ fn handle(mut client: TcpStream, routes: &BTreeMap<String, SocketAddr>) {
         let _ = refuse(&mut client, 403, "Forbidden", &body);
         return;
     };
-    let server = match TcpStream::connect_timeout(&target, CONNECT_TIMEOUT) {
+    let server = match connect_any(targets) {
         Ok(server) => server,
         Err(e) => {
             let _ = refuse(
@@ -307,7 +342,7 @@ fn tunnel(link: &Link, server: TcpStream) -> io::Result<()> {
                 match from_server.read(&mut buffer) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if write_unless_closing(link, closing, BINARY, &buffer[..n]).is_err() {
+                        if write_unless_closing(link, &closing, BINARY, &buffer[..n]).is_err() {
                             break;
                         }
                     }
@@ -316,7 +351,7 @@ fn tunnel(link: &Link, server: TcpStream) -> io::Result<()> {
                 }
             }
             // The browser's close, then end both sides so its reader stops too.
-            close(link, closing, &1000u16.to_be_bytes());
+            close(link, &closing, &1000u16.to_be_bytes());
             link.shutdown();
         });
         let ended = pump_client(link, &mut to_server, &closing);
@@ -613,7 +648,9 @@ mod tests {
     }
 
     /// A gateway taking one connection, as `serve` would.
-    fn gateway(routes: BTreeMap<String, SocketAddr>) -> (SocketAddr, std::thread::JoinHandle<()>) {
+    fn gateway(
+        routes: BTreeMap<String, Vec<SocketAddr>>,
+    ) -> (SocketAddr, std::thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let thread = std::thread::spawn(move || {
@@ -637,7 +674,7 @@ mod tests {
             stream.read_to_end(&mut rest).unwrap();
             hello
         });
-        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), target)]));
+        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), vec![target])]));
         let (mut client, head) = connect(addr, "/survival");
         assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
         assert!(
@@ -661,7 +698,7 @@ mod tests {
         let destination = TcpListener::bind("127.0.0.1:0").unwrap();
         destination.set_nonblocking(true).unwrap();
         let target = destination.local_addr().unwrap();
-        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), target)]));
+        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), vec![target])]));
         let (mut client, head) = connect(addr, "/creative");
         assert!(head.starts_with("HTTP/1.1 403 "), "{head}");
         let mut body = String::new();
@@ -684,7 +721,7 @@ mod tests {
             stream.read_exact(&mut hello).unwrap();
             hello
         });
-        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), target)]));
+        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), vec![target])]));
         let (mut client, _) = connect(addr, "/survival");
         client
             .write_all(&client_frame(false, BINARY, b"hel"))
@@ -709,7 +746,7 @@ mod tests {
             stream.read_to_end(&mut rest).unwrap();
             rest
         });
-        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), target)]));
+        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), vec![target])]));
         let (mut client, _) = connect(addr, "/survival");
         client
             .write_all(&client_frame(true, TEXT, b"not minecraft"))
@@ -731,7 +768,7 @@ mod tests {
             stream.read_to_end(&mut rest).unwrap();
             rest
         });
-        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), target)]));
+        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), vec![target])]));
         let (mut client, _) = connect(addr, "/survival");
         client.write_all(&[0x82, 2, b'h', b'i']).unwrap();
         let (opcode, payload) = server_frame(&mut client);
@@ -751,7 +788,7 @@ mod tests {
             stream.read_to_end(&mut rest).unwrap();
             rest
         });
-        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), target)]));
+        let (addr, gateway) = gateway(BTreeMap::from([("survival".to_owned(), vec![target])]));
         let (mut client, _) = connect(addr, "/survival");
         client.write_all(&client_frame(true, CLOSE, &[3])).unwrap();
         let (opcode, payload) = server_frame(&mut client);
@@ -771,8 +808,26 @@ mod tests {
         assert_eq!(routes.len(), 1);
         assert_eq!(
             routes["survival"],
-            "127.0.0.1:25565".parse::<SocketAddr>().unwrap()
+            vec!["127.0.0.1:25565".parse::<SocketAddr>().unwrap()]
         );
+    }
+
+    #[test]
+    fn a_query_string_is_not_part_of_the_route_name() {
+        assert_eq!(route_name("/survival"), "survival");
+        assert_eq!(route_name("/survival?channel=web"), "survival");
+        assert_eq!(route_name("/"), "");
+    }
+
+    #[test]
+    fn a_resolved_server_tries_every_address() {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = server.local_addr().unwrap();
+        let unused = TcpListener::bind("127.0.0.1:0").unwrap();
+        let first = unused.local_addr().unwrap();
+        drop(unused);
+        let stream = connect_any(&[first, target]).unwrap();
+        assert_eq!(stream.peer_addr().unwrap(), target);
     }
 
     #[test]
