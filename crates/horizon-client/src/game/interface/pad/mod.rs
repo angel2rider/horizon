@@ -1060,6 +1060,11 @@ impl Game<'_> {
                 turn: &mut turn,
             });
         }
+        // A deadzoned stick re-arms the flick even when a mod answered this
+        // frame, since that answer bypasses `flick.turn` and its rest path.
+        if settings.flick_stick && gamepad::radial(axes, settings.look_deadzone) == [0.0; 2] {
+            self.pad.flick.rest();
+        }
         let turn = match turn {
             Some([yaw, pitch]) if yaw.is_finite() && pitch.is_finite() => {
                 (yaw.clamp(-180.0, 180.0), pitch.clamp(-180.0, 180.0))

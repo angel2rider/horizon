@@ -751,7 +751,7 @@ impl Opt {
                 ),
             ),
             Opt::PadLookSensitivity => percent(c, f64::from(2.0 * s.controller.look_sensitivity)),
-            Opt::PadFlickStick => on_off(s.controller.flick_stick),
+            Opt::PadFlickStick => generic(c, on_off(s.controller.flick_stick)),
             Opt::PadFlickStickSensitivity => {
                 percent(c, f64::from(2.0 * s.controller.flick_stick_sensitivity))
             }

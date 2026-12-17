@@ -65,13 +65,20 @@ impl FlickStick {
         // quarter turn right.
         let from = self.last.unwrap_or(0.0);
         self.last = Some(to);
-        // 0.5 is the stick's own angle, 1 twice it.
-        let speed = settings.flick_stick_sensitivity * 2.0;
+        // 0.5 is the stick's own angle, 1 twice it. The flick setting scales
+        // the turn, while the tilt keeps the ordinary look sensitivity.
+        let yaw_speed = settings.flick_stick_sensitivity * 2.0;
+        let pitch_speed = settings.look_sensitivity * 2.0;
         let tilt = (v[0] * v[0] + v[1] * v[1]).sqrt();
+        let x = if settings.invert_x { -1.0 } else { 1.0 };
         let y = v[1] * if settings.invert_y { -1.0 } else { 1.0 };
-        let yaw = shortest_turn(from, to) * speed;
-        let pitch =
-            -(y * tilt * gamepad::PITCH_SPEED * speed * seconds * if scoping { 0.25 } else { 1.0 });
+        let yaw = shortest_turn(from, to) * yaw_speed * x;
+        let pitch = -(y
+            * tilt
+            * gamepad::PITCH_SPEED
+            * pitch_speed
+            * seconds
+            * if scoping { 0.25 } else { 1.0 });
         (yaw, pitch)
     }
 }
@@ -146,6 +153,23 @@ mod tests {
         let back = [0.0, -1.0];
         assert!((full.turn(back, &settings(0.5), 0.0, false).0 - 180.0).abs() < 0.001);
         assert!((half.turn(back, &settings(0.25), 0.0, false).0 - 90.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn the_tilt_uses_the_ordinary_look_sensitivity() {
+        let mut s = settings(0.25);
+        s.look_sensitivity = 0.5;
+        let pitch = FlickStick::default().turn([0.0, 1.0], &s, 0.02, false).1;
+        let expected = -gamepad::PITCH_SPEED * 2.0 * 0.5 * 0.02;
+        assert!((pitch - expected).abs() < 0.001, "{pitch}");
+    }
+
+    #[test]
+    fn inverting_x_turns_a_flick_the_other_way() {
+        let mut s = settings(0.5);
+        s.invert_x = true;
+        let yaw = FlickStick::default().turn([1.0, 0.0], &s, 0.0, false).0;
+        assert!((yaw + 90.0).abs() < 0.001, "{yaw}");
     }
 
     #[test]
