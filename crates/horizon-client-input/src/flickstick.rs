@@ -45,6 +45,12 @@ impl FlickStick {
         self.last = None;
     }
 
+    /// Track the stick without turning: the next turn measures from where it
+    /// points now, so a stick held across a menu or focus gap is not a flick.
+    pub fn track(&mut self, stick: [f32; 2], deadzone: f32) {
+        self.last = angle(gamepad::radial(stick, deadzone));
+    }
+
     /// The `(yaw, pitch)` turn in degrees for the right stick over `seconds`:
     /// yaw from the stick's angle, pitch from its tilt, positive pitch looking
     /// down as in `gamepad::look_delta`. `scoping` (a spyglass) slows it as it
@@ -162,6 +168,17 @@ mod tests {
         let pitch = FlickStick::default().turn([0.0, 1.0], &s, 0.02, false).1;
         let expected = -gamepad::PITCH_SPEED * 2.0 * 0.5 * 0.02;
         assert!((pitch - expected).abs() < 0.001, "{pitch}");
+    }
+
+    #[test]
+    fn tracking_a_held_stick_is_not_a_flick() {
+        let s = settings(0.5);
+        let mut flick = FlickStick::default();
+        flick.track([1.0, 0.0], s.look_deadzone);
+        assert_eq!(flick.turn([1.0, 0.0], &s, 0.0, false).0, 0.0);
+        // After it rests, the next push is a normal flick from forward.
+        flick.track([0.0, 0.0], s.look_deadzone);
+        assert!((flick.turn([1.0, 0.0], &s, 0.0, false).0 - 90.0).abs() < 0.001);
     }
 
     #[test]

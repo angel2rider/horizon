@@ -1029,17 +1029,22 @@ impl Game<'_> {
     /// The right stick turns the view, once per frame (`Entity.turn`).
     pub(super) fn pad_look(&mut self, seconds: f32) {
         let settings = &self.settings.controller;
+        let axes = self.pad.state.right;
         if !settings.enabled
             || self.pad_in_menu()
             || self.player.is_none()
             || !self.pad_focused()
             || (self.pad_radial_captures() && self.pad_radial_selects(1))
         {
+            // Keep the flick's reference point on the stick while a menu or a
+            // focus gap holds it, so returning to play is not a fresh flick.
+            if settings.flick_stick {
+                self.pad.flick.track(axes, settings.look_deadzone);
+            }
             return;
         }
         // A long frame (a hitch) must not spin the view.
         let seconds = seconds.min(horizon_client::input_source::LOOK_SECONDS_CAP);
-        let axes = self.pad.state.right;
         let scoping = self.camera_type.is_first_person() && self.scoping();
         let mut turn = None;
         if axes != [0.0; 2]
