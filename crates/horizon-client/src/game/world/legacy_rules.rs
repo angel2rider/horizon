@@ -63,6 +63,7 @@ impl Game<'_> {
                 "minecraft:attack_damage",
                 1.0,
                 Slot::MainHand,
+                None,
             ) - 1.0
         })
     }
