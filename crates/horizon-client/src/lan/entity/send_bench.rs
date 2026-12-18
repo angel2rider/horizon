@@ -73,6 +73,7 @@ impl Scene {
                 entity_id: i as i32 + 1,
                 horizon: true,
                 head_sync: false,
+                general_entity: false,
                 sources: None,
                 spectator: false,
                 permission: 0,

@@ -28,6 +28,8 @@ fn every_registered_engine_codec_refuses_a_hostile_oversized_body() {
         }),
         ("horizon:head_rotation_sync", |body| {
             protocol::head_rotation_sync::decode(body).is_err()
+        ("horizon:general_entity", |body| {
+            protocol::general_entity::decode(body).is_err()
         }),
         ("horizon:menu_extra", |body| {
             protocol::menu_extra::decode(body).is_err()

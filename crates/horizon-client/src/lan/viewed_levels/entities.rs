@@ -140,6 +140,7 @@ mod tests {
             permission: 0,
             horizon: true,
             head_sync: false,
+            general_entity: false,
             moved: true,
             position: [1.0e6, 64.0, 1.0e6],
             view_distance: 2,

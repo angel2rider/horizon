@@ -246,6 +246,7 @@ fn a_mannequins_glide_reaches_its_clients() {
                 permission: 0,
                 horizon: true,
                 head_sync: false,
+                general_entity: false,
                 moved: true,
                 position: [0.0; 3],
                 view_distance: 10,
