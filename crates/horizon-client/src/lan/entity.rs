@@ -2586,6 +2586,7 @@ mod tests {
                 permission: 0,
                 horizon: true,
                 head_sync: k == 0,
+                general_entity: false,
                 moved: true,
                 position: [0.0; 3],
                 view_distance: 10,
