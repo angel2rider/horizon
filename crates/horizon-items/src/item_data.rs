@@ -2453,7 +2453,7 @@ fn decode_component_patch(
                     let Some(slot) = entry.get("slot").and_then(int) else {
                         continue;
                     };
-                    let Some(item) = entry.get("item").and_then(|item| template(item)) else {
+                    let Some(item) = entry.get("item").and_then(&template) else {
                         continue;
                     };
                     slots.insert(slot.clamp(0, 255) as u8, item);
