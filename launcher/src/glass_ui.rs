@@ -2,7 +2,8 @@
 //! `components/launcher/launcher-ui.tsx` and its shell (`launcher-app.tsx`), at its sizes. White
 //! text and fills at a few opacities over [`glass`](crate::glass) plates; Geist throughout.
 use crate::{
-    a11y::A11yName, hover_fade, hover_is, keyboard, note_hover, theme::Theme, track_hover, Kind,
+    a11y::A11yName, hover_fade, hover_is, keyboard, note_hover, theme::Theme, track_hover, track_press,
+    Kind,
 };
 use gpui::{
     canvas, div, prelude::*, px, rgb, rgba, svg, AnimationExt, AnyElement, App, ClickEvent, Div,
@@ -1438,7 +1439,6 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
     let name = label.clone();
     let a11y_id = id.clone();
     let d = div()
-        .id(id.clone())
         .relative()
         .flex()
         .flex_none()
@@ -1448,7 +1448,6 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
         .h(px(36.))
         .px(px(14.))
         .rounded(px(radius::CONTROL))
-        .cursor_pointer()
         .font_family(horizon_theme::glass::FONT)
         .text_size(px(14.))
         .line_height(px(20.))
@@ -1505,7 +1504,6 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
                         },
                     ]))
                 })
-                .active(|s| s.opacity(0.92).shadow(Vec::new()))
                 .child(sheen(&id2))
         }
         Kind::Secondary => {
@@ -1515,7 +1513,6 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
                 .border_color(white(rest.edge))
                 .text_color(white(ink::FULL))
                 .hover(move |s| s.bg(white(hovered.fill)).border_color(white(hovered.edge)))
-                .active(|s| s.bg(white(0.18)))
         }
         Kind::Ghost => {
             let (rest, hovered) = button_paint(kind);
@@ -1527,12 +1524,22 @@ pub fn button(id: SharedString, label: SharedString, kind: Kind, t: &Theme) -> S
                         .border_color(white(hovered.edge))
                         .text_color(white(ink::FULL))
                 })
-                .active(|s| s.bg(white(0.1)))
         }
     };
+    let face = d.child(div().relative().child(label));
+    let face = crate::press_fade(&id, face, move |d, p| {
+        d.top(px(crate::motion::PRESS * p)).opacity(1. - 0.08 * p)
+    });
+    let base = div()
+        .id(id.clone())
+        .relative()
+        .flex()
+        .flex_none()
+        .cursor_pointer()
+        .child(face);
     crate::a11y::control(
         a11y_id,
-        keyboard(track_hover(d.child(div().relative().child(label)), id), t),
+        keyboard(track_hover(track_press(base, id.clone()), id), t),
         gpui::Role::Button,
         name,
     )
