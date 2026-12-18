@@ -542,7 +542,9 @@ impl Game<'_> {
         self.cooldowns = Default::default();
         self.sleeping = None;
         self.sleep_timer = 0;
-        self.ui.difficulty = 0;
+        // A fresh ClientLevel starts at Difficulty.NORMAL; a recording changes it only when
+        // ChangeDifficulty is replayed (`ClientPacketListener.java:507,1864`).
+        self.ui.difficulty = 2;
         self.level.difficulty_locked = false;
         self.remote_world_options_difficulty(self.ui.difficulty, self.level.difficulty_locked);
         self.remote_close_local();

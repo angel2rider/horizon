@@ -2562,7 +2562,10 @@ fn a_backward_seek_resets_difficulty_and_packet_opened_screen_backing_state() {
 
         game.seek_studio_replay(200).unwrap();
         assert_eq!(game.replay_state().unwrap().position_ms, 200);
-        assert_eq!(game.ui.difficulty, 0);
+        assert_eq!(
+            game.ui.difficulty, 2,
+            "a fresh ClientLevel starts at Normal"
+        );
         assert!(!game.level.difficulty_locked);
         assert!(game.remote.as_ref().unwrap().menu.as_ref().is_none());
         assert_eq!(game.screen, crate::game::Screen::Playing);
