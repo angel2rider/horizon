@@ -500,6 +500,7 @@ fn mask_target(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
             | wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 
