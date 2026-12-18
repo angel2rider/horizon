@@ -2456,7 +2456,14 @@ fn decode_component_patch(
                     let Some(item) = entry.get("item").and_then(&template) else {
                         continue;
                     };
-                    slots.insert(slot.clamp(0, 255) as u8, item);
+                    let slot = slot.clamp(0, 255) as u8;
+                    if item.is_empty() {
+                        // `container` holds non-empty slots only; an air
+                        // template clears the slot instead of being saved.
+                        slots.remove(&slot);
+                        continue;
+                    }
+                    slots.insert(slot, item);
                 }
                 slots.into_iter().collect()
             }
@@ -3168,6 +3175,36 @@ mod tests {
                     {slot:0,item:{id:"minecraft:stone",count:3}},
                     {slot:2,item:{id:"minecraft:dirt",count:2}}
                 ]}"#
+            ))),
+        );
+    }
+
+    #[test]
+    fn container_air_entries_are_empty_slots() {
+        let stack = parse_stack(
+            r#"{id:"minecraft:chest",count:1,components:{container:[
+                {slot:0,item:{id:"minecraft:stone",count:1}},
+                {slot:0,item:{id:"minecraft:air"}},
+                {slot:1,item:{id:"minecraft:air"}},
+                {slot:2,item:{id:"minecraft:dirt",count:2}}
+            ]}}"#,
+        )
+        .unwrap()
+        .expect("the chest stack");
+        assert_eq!(
+            stack
+                .data()
+                .unwrap()
+                .container
+                .iter()
+                .map(|(slot, item)| (*slot, item.count))
+                .collect::<Vec<_>>(),
+            vec![(2, 2)],
+        );
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(
+                r#"{"minecraft:container":[{slot:2,item:{id:"minecraft:dirt",count:2}}]}"#
             ))),
         );
     }
