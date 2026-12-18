@@ -57,6 +57,7 @@ impl Game<'_> {
                     }
                     Err(e) => log::debug!("Horizon: a bad head rotation sync: {e}"),
                 }
+            }
             // A mod-declared general entity paired by the server.
             C::CustomPayload(p) if p.channel == horizon_protocol::general_entity::CHANNEL => {
                 self.remote_general_entity(&p.data);
