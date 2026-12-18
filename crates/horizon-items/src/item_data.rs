@@ -2506,18 +2506,17 @@ fn decode_component_patch(
                 && key != "minecraft:damage"
                 && !data.sets_component(&key)
             {
-                // An air-only or otherwise unrepresented container patch
-                // keeps the raw list in `other`; drop its empty slots here too
-                // so the encoder cannot write an air entry back.
+                // An empty typed container keeps the raw list in `other` so
+                // an unrepresented or malformed patch round-trips. Drop the
+                // entries the decoder did represent, including air entries
+                // that cleared a slot, so the encoder cannot write them back.
                 let value = if key == "minecraft:container" {
                     match v {
                         Tag::List(list) => Tag::List(
                             list.iter()
                                 .filter(|entry| {
-                                    !entry
-                                        .get("item")
-                                        .and_then(&template)
-                                        .is_some_and(|item| item.is_empty())
+                                    entry.get("slot").and_then(int).is_none()
+                                        || entry.get("item").and_then(&template).is_none()
                                 })
                                 .cloned()
                                 .collect(),
@@ -3230,10 +3229,13 @@ mod tests {
     }
 
     #[test]
-    fn container_with_only_air_entries_encodes_as_an_empty_list() {
+    fn container_air_entries_that_empty_the_component_encode_an_empty_list() {
         let stack = parse_stack(
             r#"{id:"minecraft:chest",count:1,components:{container:[
+                {slot:0,item:{id:"minecraft:stone",count:1}},
                 {slot:0,item:{id:"minecraft:air"}},
+                {slot:1,item:{id:"minecraft:air"}},
+                {slot:2,item:{id:"minecraft:dirt",count:2}},
                 {slot:2,item:{id:"minecraft:air"}}
             ]}}"#,
         )
