@@ -2067,7 +2067,7 @@ impl LootData {
     fn holder_set(&self, registry: &str, v: &Value) -> Vec<String> {
         match v {
             Value::String(s) => match s.strip_prefix('#') {
-                Some(tag) => self.tag(registry, tag),
+                Some(tag) => self.tag(registry, &crate::datafix::dynamic::namespaced(tag)),
                 None => vec![s.clone()],
             },
             Value::Array(a) => a
@@ -2248,10 +2248,10 @@ fn weight_draw(random: &mut impl RandomSource, total: i64) -> i64 {
     }
 }
 
-/// Whether a codec's id names `full`: a bare path or an empty namespace is
-/// `minecraft:`'s.
+/// Whether a codec's id names `full`: identical strings match, and a bare path
+/// or an empty namespace is `minecraft:`'s.
 fn same_id(id: &str, full: &str) -> bool {
-    crate::datafix::dynamic::namespaced_eq(id, full)
+    id == full || crate::datafix::dynamic::namespaced_eq(id, full)
 }
 
 /// `MinMaxBounds.Doubles.matches`: a bare number is an exact bound.
@@ -6351,6 +6351,12 @@ mod location_check_fields_tests {
         );
         assert!(drops(&empty, with_dimension("minecraft:the_nether")));
 
+        let both_bare = table(
+            "dimension_both_bare",
+            r#""predicate":{"dimension":"the_nether"}"#,
+        );
+        assert!(drops(&both_bare, with_dimension("the_nether")));
+
         // Without a level in the place there is nothing to compare.
         let missing = table(
             "dimension_missing",
@@ -6642,6 +6648,17 @@ mod location_check_fields_tests {
             r#""predicate":{"structures":"village_plains"}"#,
         );
         assert!(drops(&bare, p.clone()));
+        // A tag name defaults its namespace like an id does.
+        let bare_tag = table(
+            "structures_tag_bare",
+            r##""predicate":{"structures":"#village"}"##,
+        );
+        assert!(drops(&bare_tag, p.clone()));
+        let empty_tag = table(
+            "structures_tag_empty",
+            r##""predicate":{"structures":"#:village"}"##,
+        );
+        assert!(drops(&empty_tag, p.clone()));
         // The place captured only the origin, so an offset cannot be
         // answered.
         let offset = table(
