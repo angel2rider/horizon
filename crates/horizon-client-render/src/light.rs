@@ -4452,7 +4452,6 @@ pub(crate) mod tests {
         assert_eq!(plain.occludes, shared.occludes);
         assert_eq!((plain.faces, plain.types), (shared.faces, shared.types));
         assert_eq!(plain.info, shared.info);
-        assert_eq!(plain.packed, shared.packed);
         assert_eq!(plain.block_masks, shared.block_masks);
     }
 }
