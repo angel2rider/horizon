@@ -16,7 +16,7 @@ pub mod ingredient_components;
 use crate::items::{ItemInfo, ItemStack};
 use horizon_core::equipment_slot::EquipmentSlot;
 use horizon_core::nbt::{JavaString, Tag};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One item attribute modifier, as `ItemAttributeModifiers.Entry` holds it.
 #[derive(Clone, Debug, PartialEq)]
@@ -2444,15 +2444,22 @@ fn decode_component_patch(
             _ => Vec::new(),
         },
         container: match seen.container {
-            Some(Tag::List(list)) => list
-                .iter()
-                .filter_map(|e| {
-                    Some((
-                        e.get("slot").and_then(int)?.clamp(0, 255) as u8,
-                        template(e.get("item")?)?,
-                    ))
-                })
-                .collect(),
+            // `ItemContainerContents` is an indexed list: a repeated slot
+            // overwrites the earlier entry, and `asSlots` writes the result in
+            // slot order.
+            Some(Tag::List(list)) => {
+                let mut slots = BTreeMap::new();
+                for entry in list {
+                    let Some(slot) = entry.get("slot").and_then(int) else {
+                        continue;
+                    };
+                    let Some(item) = entry.get("item").and_then(|item| template(item)) else {
+                        continue;
+                    };
+                    slots.insert(slot.clamp(0, 255) as u8, item);
+                }
+                slots.into_iter().collect()
+            }
             _ => Vec::new(),
         },
         ominous_banner: seen
@@ -3129,6 +3136,39 @@ mod tests {
             Tag::Compound(patch(
                 r#"{"minecraft:max_stack_size":1,"minecraft:custom_data":{max_stack_size:100}}"#
             )),
+        );
+    }
+
+    #[test]
+    fn container_slots_keep_the_last_entry_for_a_slot_in_slot_order() {
+        // `ItemContainerContents.fromSlots` treats the entries as an indexed
+        // list: a repeated slot replaces the earlier item, and `asSlots`
+        // writes the non-empty slots in slot order.
+        let stack = parse_stack(
+            r#"{id:"minecraft:chest",count:1,components:{container:[
+                {slot:2,item:{id:"minecraft:dirt",count:2}},
+                {slot:0,item:{id:"minecraft:stone",count:1}},
+                {slot:0,item:{id:"minecraft:stone",count:3}}
+            ]}}"#,
+        )
+        .unwrap()
+        .expect("the chest stack");
+        let decoded: Vec<_> = stack
+            .data()
+            .unwrap()
+            .container
+            .iter()
+            .map(|(slot, item)| (*slot, item.count))
+            .collect();
+        assert_eq!(decoded, vec![(0, 3), (2, 2)]);
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(
+                r#"{"minecraft:container":[
+                    {slot:0,item:{id:"minecraft:stone",count:3}},
+                    {slot:2,item:{id:"minecraft:dirt",count:2}}
+                ]}"#
+            ))),
         );
     }
 
