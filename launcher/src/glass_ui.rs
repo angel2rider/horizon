@@ -2,8 +2,8 @@
 //! `components/launcher/launcher-ui.tsx` and its shell (`launcher-app.tsx`), at its sizes. White
 //! text and fills at a few opacities over [`glass`](crate::glass) plates; Geist throughout.
 use crate::{
-    a11y::A11yName, hover_fade, hover_is, keyboard, note_hover, theme::Theme, track_hover, track_press,
-    Kind,
+    a11y::A11yName, hover_fade, hover_is, keyboard, note_hover, theme::Theme, track_hover,
+    track_press, Kind,
 };
 use gpui::{
     canvas, div, prelude::*, px, rgb, rgba, svg, AnimationExt, AnyElement, App, ClickEvent, Div,
