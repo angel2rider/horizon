@@ -1547,9 +1547,7 @@ mod tests {
     /// read: sharing it leaves every resolved table identical.
     #[test]
     fn shared_collision_shapes_build_the_same_behaviours() {
-        let Some(root) = fixture() else {
-            return;
-        };
+        let root = fixture();
         let registry = super::super::load_registry(&root.0).unwrap();
         let plain = super::super::load(&registry, &root.0).unwrap();
         let file =
