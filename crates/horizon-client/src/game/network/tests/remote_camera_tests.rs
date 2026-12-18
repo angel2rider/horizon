@@ -623,6 +623,8 @@ fn general_row(id: u32, dimensions: (f64, f64)) -> crate::game::general::General
         custom_name_visible: false,
         mount: None,
         attachment_lifetime: Default::default(),
+        vehicle_order: 0,
+        boarding_cooldown: 0,
         base: Default::default(),
     }
 }

@@ -1597,6 +1597,8 @@ mod tests {
             custom_name_visible: false,
             mount,
             attachment_lifetime: Default::default(),
+            vehicle_order: 0,
+            boarding_cooldown: 0,
             base: Default::default(),
         }
     }
