@@ -1546,6 +1546,7 @@ mod tests {
     /// The collision table the core phase resolved is the one the behaviours
     /// read: sharing it leaves every resolved table identical.
     #[test]
+    #[ignore = "daily"]
     fn shared_collision_shapes_build_the_same_behaviours() {
         let root = fixture();
         let registry = super::super::load_registry(&root.0).unwrap();
