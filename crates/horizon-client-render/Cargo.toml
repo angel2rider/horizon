@@ -114,15 +114,14 @@ path = "examples/standard_pack_gpu_entities.rs"
 
 [dev-dependencies]
 tempfile = "3"
-# The noop backend lets renderer tests create resources without a GPU (gfx::stars).
-wgpu = { version = "30.0.1", default-features = false, features = ["noop"] }
 mod_platform = { package = "horizon-mod-api", path = "../horizon-mod-api", features = ["testing"] }
 horizon-perf = { path = "../horizon-perf" }
 # Tests: a TrueType font to load, and the design system the menus' motion curves match.
 horizon-theme = { path = "../horizon-theme" }
 horizon-items = { path = "../horizon-items", features = ["test-support"] }
 naga = { version = "31.0.1", features = ["wgsl-in", "hlsl-out", "glsl-out", "msl-out", "spv-out"] }
-wgpu = { version = "31.0.1", default-features = false, features = ["counters"] }
+# The noop backend lets renderer tests create resources without a GPU (gfx::stars).
+wgpu = { version = "31.0.1", default-features = false, features = ["counters", "noop"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Independently calibrate CPU timer delivery for live sampling assertions.
