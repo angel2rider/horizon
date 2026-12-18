@@ -3833,13 +3833,9 @@ impl<R: RandomSource> LootContext<'_, R> {
 }
 
 /// An id as written in a table, with the `minecraft` namespace its codecs
-/// default a bare name to.
+/// default a bare or empty-namespace name to.
 fn loot_namespaced(id: &str) -> String {
-    if id.contains(':') {
-        id.to_owned()
-    } else {
-        format!("minecraft:{id}")
-    }
+    horizon_world::datafix::dynamic::namespaced(id)
 }
 
 /// `SetComponentsFunction.run`: `ItemStack.applyComponentsAndValidate` with
@@ -6505,7 +6501,7 @@ mod tests {
                     {"type":"minecraft:generic.attack_damage","slot":"mainhand","id":"minecraft:generic.attack_damage","amount":7.0,"operation":"add_value"},
                     {"type":"minecraft:generic.movement_speed","slot":"mainhand","id":"minecraft:generic.movement_speed","amount":0.1,"operation":"add_value"}]}},
                 {"type":"minecraft:set_attributes","modifiers":[
-                    {"id":"minecraft:generic.attack_damage","attribute":"minecraft:generic.attack_damage","operation":"add_value","amount":2.5,"slot":"mainhand"},
+                    {"id":":generic.attack_damage","attribute":":generic.attack_damage","operation":"add_value","amount":2.5,"slot":"mainhand"},
                     {"id":"minecraft:generic.attack_speed","attribute":"minecraft:generic.attack_speed","operation":"add_value","amount":-2.4,"slot":"mainhand"}]}
             ]}]}]});
             if let Some(replace) = replace {

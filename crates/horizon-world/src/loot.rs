@@ -1544,13 +1544,9 @@ fn loot_stack_from_template(tag: &Tag) -> Option<LootStack> {
 }
 
 /// An id as written in a table, with the `minecraft` namespace its codecs
-/// default a bare name to.
+/// default a bare or empty-namespace name to.
 fn loot_id(id: &str) -> String {
-    if id.contains(':') {
-        id.to_owned()
-    } else {
-        format!("minecraft:{id}")
-    }
+    crate::datafix::dynamic::namespaced(id)
 }
 
 /// Set one component of a generated stack, replacing the entries it
@@ -2252,9 +2248,10 @@ fn weight_draw(random: &mut impl RandomSource, total: i64) -> i64 {
     }
 }
 
-/// Whether a codec's id names `full`: a bare path is `minecraft:`'s.
+/// Whether a codec's id names `full`: a bare path or an empty namespace is
+/// `minecraft:`'s.
 fn same_id(id: &str, full: &str) -> bool {
-    id == full || (!id.contains(':') && full.strip_prefix("minecraft:") == Some(id))
+    crate::datafix::dynamic::namespaced_eq(id, full)
 }
 
 /// `MinMaxBounds.Doubles.matches`: a bare number is an exact bound.
@@ -5307,7 +5304,7 @@ mod native_kinds_tests {
                         {"type": "minecraft:generic.step_height", "slot": "feet", "id": "minecraft:generic.step_height", "amount": 1.0, "operation": "add_value"},
                         {"type": "minecraft:generic.attack_damage", "slot": "mainhand", "id": "minecraft:generic.attack_damage", "amount": 3.0, "operation": "add_value"}]}},
                     {"type": "minecraft:set_attributes", "replace": replace, "modifiers": [
-                        {"id": "minecraft:generic.step_height", "attribute": "minecraft:generic.step_height", "operation": "add_multiplied_total", "amount": 2.5, "slot": "mainhand"}]}
+                        {"id": ":generic.step_height", "attribute": ":generic.step_height", "operation": "add_multiplied_total", "amount": 2.5, "slot": "mainhand"}]}
                 ]}]}]})
             .to_string()
         };
@@ -6332,7 +6329,7 @@ mod location_check_fields_tests {
     }
 
     /// `LocationPredicate.dimension` is a `ResourceKey<Level>`; a bare path
-    /// names the `minecraft:` dimension.
+    /// or an empty namespace names the `minecraft:` dimension.
     #[test]
     fn dimension_matches_the_place_level() {
         let data = table(
@@ -6347,6 +6344,12 @@ mod location_check_fields_tests {
             r#""predicate":{"dimension":"the_nether"}"#,
         );
         assert!(drops(&bare, with_dimension("minecraft:the_nether")));
+
+        let empty = table(
+            "dimension_empty",
+            r#""predicate":{"dimension":":the_nether"}"#,
+        );
+        assert!(drops(&empty, with_dimension("minecraft:the_nether")));
 
         // Without a level in the place there is nothing to compare.
         let missing = table(
