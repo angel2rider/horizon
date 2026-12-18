@@ -2506,8 +2506,28 @@ fn decode_component_patch(
                 && key != "minecraft:damage"
                 && !data.sets_component(&key)
             {
-                data.other
-                    .push((key.clone(), canonical_other_component(&key, v)));
+                // An air-only or otherwise unrepresented container patch
+                // keeps the raw list in `other`; drop its empty slots here too
+                // so the encoder cannot write an air entry back.
+                let value = if key == "minecraft:container" {
+                    match v {
+                        Tag::List(list) => Tag::List(
+                            list.iter()
+                                .filter(|entry| {
+                                    !entry
+                                        .get("item")
+                                        .and_then(&template)
+                                        .is_some_and(|item| item.is_empty())
+                                })
+                                .cloned()
+                                .collect(),
+                        ),
+                        _ => canonical_other_component(&key, v),
+                    }
+                } else {
+                    canonical_other_component(&key, v)
+                };
+                data.other.push((key.clone(), value));
             }
             let ominous_part = data.ominous_banner
                 && (matches!(key.as_str(), "minecraft:item_name" | "minecraft:rarity")
@@ -3206,6 +3226,23 @@ mod tests {
             Some(Tag::Compound(patch(
                 r#"{"minecraft:container":[{slot:2,item:{id:"minecraft:dirt",count:2}}]}"#
             ))),
+        );
+    }
+
+    #[test]
+    fn container_with_only_air_entries_encodes_as_an_empty_list() {
+        let stack = parse_stack(
+            r#"{id:"minecraft:chest",count:1,components:{container:[
+                {slot:0,item:{id:"minecraft:air"}},
+                {slot:2,item:{id:"minecraft:air"}}
+            ]}}"#,
+        )
+        .unwrap()
+        .expect("the chest stack");
+        assert!(stack.data().unwrap().container.is_empty());
+        assert_eq!(
+            encode_components(&stack),
+            Some(Tag::Compound(patch(r#"{"minecraft:container":[]}"#))),
         );
     }
 
