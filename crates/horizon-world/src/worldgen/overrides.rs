@@ -713,8 +713,8 @@ mod tests {
 
     /// The horizonwow preset pack catalog (issue #21526): the two
     /// override packs and every pack's noise settings are pack kinds the
-    /// generator reads today, while the world_preset wrappers stay
-    /// NotRead until datapack presets load (#19722). The JSON is the
+    /// generator reads today, and so are the world_preset wrappers now that
+    /// datapack presets load (#19722). The JSON is the
     /// delivered catalog under tools/fixtures/worldgen_preset_packs/,
     /// pinned here so a tuning edit cannot drift from the validated files.
     #[test]
@@ -814,7 +814,7 @@ mod tests {
         ] {
             assert_eq!(
                 o.add_file("file/catalog", file, text(json)),
-                PackFile::NotRead("worldgen/world_preset".into()),
+                PackFile::Read,
                 "{file}"
             );
         }
