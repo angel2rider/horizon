@@ -3867,7 +3867,6 @@ mod projectile_noclip_release_tests {
                 false,
                 Vec3::new(0.3, 0.0, 0.0),
                 Direction::East,
-                &mut std::collections::HashMap::new(),
                 &mut Vec::new(),
             );
             let p = &game.creatures.projectiles[i];
