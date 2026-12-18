@@ -3781,17 +3781,12 @@ impl<R: RandomSource> LootContext<'_, R> {
                     } else {
                         let options: Vec<String> = match &f["options"] {
                             Value::String(s) if s.starts_with('#') => {
-                                let tag = s.trim_start_matches('#');
-                                let normalized;
-                                let tag = if tag.contains(':') {
-                                    tag
-                                } else {
-                                    normalized = format!("minecraft:{tag}");
-                                    &normalized
-                                };
+                                let tag = horizon_world::datafix::dynamic::namespaced(
+                                    s.trim_start_matches('#'),
+                                );
                                 self.items
                                     .potion_tag_order
-                                    .get(tag)
+                                    .get(&tag)
                                     .cloned()
                                     .unwrap_or_default()
                             }
@@ -6219,6 +6214,24 @@ mod tests {
         assert_eq!(drops.len(), 1);
         assert_eq!(&*drops[0].item, "minecraft:splash_potion");
         assert_eq!(drops[0].potion(), Some("minecraft:fire_resistance"));
+    }
+
+    /// `SetRandomPotionFunction`'s tag options use the same default namespace
+    /// as the potion registry.
+    #[test]
+    fn set_random_potion_reads_tag_options_with_a_default_namespace() {
+        let mut items = Items::for_tests(HashMap::new());
+        items.potion_tag_order.insert(
+            "minecraft:test".to_owned(),
+            vec!["minecraft:fire_resistance".to_owned()],
+        );
+        let props = horizon_world::chunk::BlockProperties::new();
+        for options in [json!("#test"), json!("#:test")] {
+            let table = json!({"pools":[{"rolls":1,"entries":[{"type":"minecraft:item","name":"minecraft:potion",
+                "modifier":{"type":"minecraft:set_random_potion","options":options}}]}]});
+            let drops = ctx(&items, None, &props, "").evaluate(&table, &mut LegacyRandom::new(1));
+            assert_eq!(drops[0].potion(), Some("minecraft:fire_resistance"));
+        }
     }
 
     /// What `levels` answers is what `/loot ... kill`'s two readers use, with
